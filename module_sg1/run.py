@@ -68,7 +68,7 @@ def convert_wider_split(split):
                 index += 1
 
         image_rel_path = Path(image_name.replace("/", "\\"))
-        image_path = images_dir / image_rel_path
+        image_path   = images_dir / image_rel_path
 
         if not image_path.is_file():
             raise FileNotFoundError(f"Image listed in annotations is missing: {image_path}")
@@ -122,7 +122,7 @@ def convert_wider_split(split):
         image_count += 1
         valid_face_count += len(yolo_boxes)
 
-    return image_count, valid_face_count
+        return image_count, valid_face_count
 
 
 def prepare_dataset():
@@ -158,12 +158,18 @@ def build_parser():
     predict.add_argument("--imgsz", type=int, default=1280)
     predict.add_argument("--device", default=None)
     predict.add_argument("--name", default="face")
+    # NEW FLAG ADDED HERE
+    predict.add_argument("--show", action="store_true", help="Display the video/image while processing.")
 
     return parser
 
 
 def main():
-    args = build_parser().parse_args()
+    parser = build_parser()
+    if len(sys.argv) == 1:
+        args = parser.parse_args(["predict", "--source", "datasets/class_video.mp4", "--conf", "0.5", "--imgsz", "640"])
+    else:
+        args = parser.parse_args()
 
     if args.command == "prepare":
         prepare_dataset()
@@ -202,6 +208,7 @@ def main():
             max_det=1000,
             device=args.device,
             save=True,
+            show=args.show,  # NEW LINE ADDED HERE
             show_labels=False,
             show_conf=False,
             project=str(BASE_DIR / "runs" / "predict"),
