@@ -18,6 +18,7 @@ Outputs in --out (default runs/sg1_sg2/):
 """
 import argparse
 import json
+import re
 import sys
 import time
 from collections import Counter
@@ -46,7 +47,9 @@ def frames_from(source, every=1, max_frames=None):
             if img is None:
                 print(f"cannot read {p}, skipped")
                 continue
-            yield i, p.stem, None, img
+            # ponytail: frames we extracted from the class videos are named t0300s.jpg = 300 s into the video
+            ts = re.fullmatch(r"t(\d+(?:\.\d+)?)s", p.stem)
+            yield i, p.stem, float(ts[1]) if ts else None, img
         return
     cap = cv2.VideoCapture(int(source) if str(source).isdigit() else str(source))
     if not cap.isOpened():
@@ -145,7 +148,7 @@ def main():
                 faces = detector(frame)
                 sg1_ms.append((time.perf_counter() - t0) * 1000)
             t1 = time.perf_counter()
-            res = sg2_quality.process_frame(frame, faces, cfg, frame_id=fid)
+            res = sg2_quality.process_frame(frame, faces, cfg, frame_id=fid, timestamp=ts)
             dt2 = (time.perf_counter() - t1) * 1000
             if faces:
                 sg2_ms_face.append(dt2 / len(faces))

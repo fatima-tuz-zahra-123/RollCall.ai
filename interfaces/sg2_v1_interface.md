@@ -65,9 +65,14 @@ One result **per input face, same order** (`face_index` = position in `faces`).
 
 ### SG-3 handoff (agreed with SG-3, Week 8): NumPy arrays
 SG-3 (SFace) takes only **accepted** faces. Two equivalent forms:
-- **In-process (live pipeline):** `sg2_quality.sg3_items(out, sg1_faces)` → list of
-  `{frame_id, face_index, face_id, face, quality, box}`, where `face` is the 112×112×3 uint8 BGR array.
-  SG-3 calls `recognizer.match(item["face"], None)` (no re-detection, no re-alignment).
+- **In-process (live pipeline):** `out = sg2_quality.process_frame(frame, sg1_faces, cfg, frame_id, timestamp)`, then
+  `sg2_quality.sg3_items(out, sg1_faces)` → list of
+  `{frame_id, timestamp, face_index, face_id, track_id, face, quality, landmarks, box}`, where `face` is the 112×112×3 uint8 BGR array
+  and `track_id` is always `None` (SG-2 sees one frame at a time; tracking is SG-4's).
+  SG-3 calls `recognizer.match(item["face"], None)` (no re-detection, no re-alignment), or, with SG-3's
+  `RecognitionService`, sends the 4-field packet
+  `{"frame_id": it["frame_id"], "face_id": it["face_id"], "aligned_face": it["face"], "quality_pass": True}`
+  with `metadata={"bbox": it["box"], "timestamp": it["timestamp"]}` (checked 2026-12-03: 733 CR #29 faces, 0 errors).
 - **File (offline testing, CCTV clips):** one `.npz` per frame from `sg2_quality.save_sg3_npz`:
 
 | Key | Shape / type | Meaning |
@@ -77,7 +82,9 @@ SG-3 (SFace) takes only **accepted** faces. Two equivalent forms:
 | `face_index` | `(N,)` int32 | position in SG-1's face list for this frame |
 | `quality` | `(N,)` float32 | SG-2 soft quality score 0–1 |
 | `boxes` | `(N,4)` float32 | SG-1 box `[x, y, w, h]` in frame pixels: use this as SG-3's bbox |
+| `landmarks` | `(N,5,2)` float32 | the 5 points used for alignment, frame pixels (eyes, nose, mouth corners; SG-1's if given, else our YuNet-in-box fallback) |
 | `frame_id` | scalar | frame number |
+| `timestamp` | scalar float | seconds from video start; `-1` = unknown (files from before 2026-12-03 lack this key and `landmarks`) |
 
 `N = 0` is valid (no usable face in that frame). Rejected faces and their reasons are not in the `.npz`; they are in `results.jsonl` (for SG-4/SG-5). Reader: [`integration/sg3_load_example.py`](../integration/sg3_load_example.py).
 

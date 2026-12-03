@@ -19,9 +19,12 @@ def load_handoff(npz_path):
     d = np.load(npz_path, allow_pickle=False)
     faces = d["faces"]
     assert faces.dtype == np.uint8 and faces.ndim == 4 and faces.shape[1:] == (112, 112, 3), faces.shape
-    return [{"frame_id": int(d["frame_id"]), "face_id": str(fid), "face_index": int(i),
-             "face": f, "quality": float(q), "box": b.tolist()}
-            for fid, i, f, q, b in zip(d["face_ids"], d["face_index"], faces, d["quality"], d["boxes"])]
+    ts = float(d["timestamp"]) if "timestamp" in d else -1.0  # older handoff files have no timestamp/landmarks
+    lmks = d["landmarks"] if "landmarks" in d else [None] * len(faces)
+    return [{"frame_id": int(d["frame_id"]), "timestamp": None if ts < 0 else ts, "face_id": str(fid),
+             "face_index": int(i), "track_id": None, "face": f, "quality": float(q), "box": b.tolist(),
+             "landmarks": None if l is None else l.tolist()}
+            for fid, i, f, q, b, l in zip(d["face_ids"], d["face_index"], faces, d["quality"], d["boxes"], lmks)]
 
 
 if __name__ == "__main__":
