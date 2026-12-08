@@ -155,6 +155,8 @@ def main():
     ap.add_argument("--device", default=None)
     ap.add_argument("--sg2-config", default=str(REPO / "module_sg2" / "config" / "cctv_v3.json"))
     ap.add_argument("--algo", choices=("A", "B"), default="A", help="SG-5: A = N-of-M (their pick), B = evidence")
+    ap.add_argument("--sg5-hz", type=float, default=2.0,
+                    help="observations per second given to SG-5 (its settings were tuned at 2; needs pipeline FPS >= this)")
     ap.add_argument("--out", default=str(REPO / "runs" / "rollcall"))
     ap.add_argument("--save-video", action="store_true", help="write annotated.mp4 (1280 wide)")
     ap.add_argument("--show", action="store_true", help="show the annotated video live (q to stop)")
@@ -183,6 +185,7 @@ def main():
     proc, writer = psutil.Process(), None
     ms = {k: [] for k in ("sg1", "sg4", "sg2", "sg3", "sg5", "total")}
     n, t, t_start, last_save, peak_rss, sg2_calls, sg3_calls = 0, 0.0, None, 0.0, 0, 0, 0
+    last_sg5 = -1e9
     log = open(out / "tracks.jsonl", "w")
     wall0 = time.perf_counter()
     try:
@@ -214,7 +217,9 @@ def main():
             c4 = time.perf_counter()
             obs = [Observation(t, tr.tid, tr.sid if tr.locked else UNKNOWN, tr.confidence(),
                                getattr(tr, "quality", 1.0)) for tr in visible]
-            decider.update(t, obs)                                                   # SG-5
+            if t - last_sg5 >= 1 / a.sg5_hz - 1e-6:   # SG-5's N/window were tuned at 2 observations per second
+                decider.update(t, obs)                                               # SG-5
+                last_sg5 = t
             c5 = time.perf_counter()
             for k, v in zip(ms, (c1 - c0, c2 - c1, c3 - c2, c4 - c3, c5 - c4, c5 - c0)):
                 ms[k].append(v * 1000)
