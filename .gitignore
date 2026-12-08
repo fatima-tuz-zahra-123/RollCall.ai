@@ -1,5 +1,7 @@
 # generated outputs (pipeline runs, Ultralytics predictions) - regenerate, never commit
 runs/
+# TensorRT engines are built on (and only work on) the Jetson that made them
+*.engine
 .venv/
 __pycache__/
 *.py[cod]

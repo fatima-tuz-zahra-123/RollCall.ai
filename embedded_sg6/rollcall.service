@@ -1,0 +1,25 @@
+# systemd unit: start RollCall.ai on boot and restart it within 5 s if it ever stops.
+#
+# Install once on the Jetson:
+#   echo 'ROLLCALL_STREAM=rtsp://user:password@camera-ip/stream' > ~/.rollcall.env && chmod 600 ~/.rollcall.env
+#   sudo cp embedded_sg6/rollcall.service /etc/systemd/system/ && sudo systemctl daemon-reload
+#   sudo systemctl enable --now rollcall        # logs: journalctl -u rollcall -f
+#
+# The stream address (with its login) lives only in ~/.rollcall.env on the Jetson, never in git.
+# Each start writes a new runs/live/<date_time>/ folder, so a restart never overwrites earlier attendance.
+# Change User / paths if the Jetson account is not "rameen".
+[Unit]
+Description=RollCall.ai classroom attendance
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=rameen
+WorkingDirectory=/home/rameen/RollCall.ai
+EnvironmentFile=/home/rameen/.rollcall.env
+ExecStart=/bin/bash -c 'exec /home/rameen/venvs/rollcall/bin/python integration/rollcall.py --weights module_sg1/weights/yolov12n-face.engine --out runs/live/$(date +%%Y%%m%%d_%%H%%M%%S)'
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
