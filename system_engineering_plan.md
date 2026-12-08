@@ -17,15 +17,15 @@
 
 | Item | Team's answer |
 |---|---|
-| Jetson board and OS | **Jetson Orin Nano 8 GB Developer Kit**, Jetson Linux R36 (JetPack 6) ⏳ exact version from `cat /etc/nv_tegra_release`. Installed with SG-6's `embedded_sg6/flash/flash_jetson.sh` from an Ubuntu 22.04 PC (recovery mode, USB-C), then `embedded_sg6/setup_jetson.sh`, which ends with an `[OK]` checklist (PyTorch on GPU included). |
-| Power supply | 19 V DC adapter into the barrel jack ⏳ (rating from the adapter label). Not powered from USB-C: USB-C is only for SSH/setup. |
-| Storage | ⏳ NVMe SSD in the M.2 slot (SG-6's setup flashes to SSD) and its capacity from `lsblk`. Backup: the repo is on GitHub; models are re-downloadable; the private gallery is backed up on a group member's laptop (not GitHub). ⏳ image backup method. |
-| Cooling | ⏳ dev-kit heatsink + fan. Tested with `tegrastats` during the full-pipeline run (temperature in section 7). |
+| Jetson board and OS | **Jetson Orin Nano 8 GB Developer Kit (Super)**. **JetPack 7.2: Jetson Linux R39.2.1, Ubuntu 24.04, kernel 6.8** (`/etc/nv_tegra_release`). The board came with JetPack 7.2 rather than the JetPack 6 that SG-6's flash script installs, so we kept it and made `embedded_sg6/setup_jetson.sh` handle both; it ends with an `[OK]` checklist (PyTorch on GPU included). |
+| Power supply | 19 V DC adapter into the barrel jack ⏳ (rating from the adapter label). Not powered from USB-C. Measured board input power during the full pipeline: **9.9 W mean** (`tegrastats` VDD_IN, 25 W mode). |
+| Storage | **128 GB NVMe SSD** (LITE-ON CA1-8D128) in the M.2 slot, holding the OS and everything else (16 of 116 GB used). Backup: the code is on GitHub; models are re-downloadable; the private gallery is also kept on a group member's laptop (not GitHub). No disk image: a rebuild is `setup_jetson.sh` plus copying the gallery. |
+| Cooling | Dev-kit heatsink with its PWM fan (fan at PWM 107/255 during the run). Peak temperature during the 3-minute full-pipeline run: **58.7 °C** (`tegrastats`); 70-minute run in section 7. |
 | Display | The Orin Nano dev kit has a **DisplayPort** output only, so the evaluator's monitor uses a DP cable or a DP-to-HDMI adapter. `integration/rollcall.py --show` displays the annotated stream: boxes, track IDs, names, and "present X/Y". |
-| Network | **Ethernet** to the classroom LAN to reach the camera stream (wired: stable bandwidth for a 2560x1440 stream). USB-C to a laptop (`192.168.55.1`) for SSH during setup. Wi-Fi only for installing packages. |
-| Software stack | Python 3.10, PyTorch 2.10 + torchvision 0.25 (Jetson GPU wheels), ONNX Runtime GPU 1.23, Ultralytics 8.4.173 (YOLOv12n), OpenCV (YuNet + SFace through `cv2.dnn`), NumPy, SciPy (Hungarian), CUDA/TensorRT from JetPack. All pinned in `embedded_sg6/requirements-jetson.txt` + `setup_jetson.sh`. |
+| Network | **Ethernet** (1 Gb/s) to the campus LAN: reaches the camera stream and the internet for installing packages, and we SSH into it from a laptop on the same network with a key. USB-C to a laptop (`192.168.55.1`) also works for SSH. |
+| Software stack | Python 3.12, **PyTorch 2.14.1 + torchvision 0.29.1, CUDA 13.0 build** (from download.pytorch.org; it brings its own CUDA and cuDNN libraries, so no JetPack CUDA toolkit install), Ultralytics 8.4.173 (YOLOv12n), OpenCV 5.1 (YuNet + SFace), NumPy, SciPy (Hungarian), in `~/venvs/rollcall`. PyTorch warns that this build does not list the Orin GPU (compute 8.7), so we checked it: YOLOv12n-face on the GPU gave the same 29 faces as on the CPU, boxes 0.00 px apart. TensorRT is not installed on JetPack 7 here; SG-1 runs on the GPU through PyTorch. |
 | Start-up method | Command (section 5), or auto-start: `embedded_sg6/rollcall.service` (systemd) starts RollCall on boot and restarts it 5 s after any stop. |
-| Power mode | MAXN SUPER (set by `setup_jetson.sh`) + `sudo jetson_clocks` while measuring. ⏳ FPS in MAXN vs 15 W to show the effect. |
+| Power mode | Measured in **25 W** mode (the board's setting; CPU 6 cores at 1.344 GHz). Available: 15 W, 25 W, MAXN SUPER. ⏳ FPS in MAXN SUPER vs 25 W to show the effect. |
 | Enclosure and cabling | ⏳ case / mounting, and how cables are fixed. |
 
 ## 3. Project 1: Automatic Class Attendance Monitoring
@@ -64,16 +64,16 @@ Not applicable: G2-A2 is the attendance project.
 | Step | Action | Expected result |
 |---|---|---|
 | 1 | Connect Ethernet, monitor (DP) and keyboard, then the 19 V power. | Green power LED; Ubuntu desktop in about 1 minute. |
-| 2 | Open a terminal (or `ssh rameen@192.168.55.1` from a laptop on USB-C). `cd ~/RollCall.ai && source ~/venvs/rollcall/bin/activate` | Prompt shows `(rollcall)`. |
-| 3 | `sudo nvpmodel -q` then `sudo jetson_clocks` | Power mode prints MAXN SUPER; clocks locked to maximum. |
+| 2 | Open a terminal (or SSH from a laptop: over the LAN, or `ssh rameen@192.168.55.1` on USB-C). `cd ~/RollCall.ai && source ~/venvs/rollcall/bin/activate` | Prompt shows `(rollcall)`. |
+| 3 | `nvpmodel -q` | Prints the power mode (section 7 results are in 25 W). |
 | 4 | `set -a; source ~/.rollcall.env; set +a` then `python -c "import cv2,os; print(cv2.VideoCapture(os.environ['ROLLCALL_STREAM']).read()[0])"` | Prints `True` (the stream is reachable). |
-| 5 | `python integration/rollcall.py --weights module_sg1/weights/yolov12n-face.engine --show --out runs/eval` (or `sudo systemctl start rollcall`) | Window with the live classroom, a box and track ID on each face, and names once identities lock. The terminal prints FPS and "present X/Y" every 30 s. |
+| 5 | `python integration/rollcall.py --show --out runs/eval` (or `sudo systemctl start rollcall`) | Window with the live classroom, a box and track ID on each face, and names once identities lock. The terminal prints FPS and "present X/Y" every 30 s. |
 | 6 | At the end of the session press `q` (or `Ctrl+C`). | `runs/eval/attendance.csv` (Present / Absent / Uncertain per enrolled student), `summary.json` (FPS, latency, memory). |
 
 | Item | Team's answer |
 |---|---|
 | Recovery | Stream drop: automatic reconnect every 2 s (above). Program crash or reboot: `rollcall.service` restarts it within 5 s into a new `runs/live/<time>/` folder, and the attendance written every 30 s before the crash stays on disk. |
-| Continuous run | Laptop (CPU): 3-minute lecture segment, 900 frames, no failure. ⏳ Jetson: one full lecture (70 min) with `bench_rollcall.sh`, plus the temperature at the end. |
+| Continuous run | Jetson: 3-minute lecture segment, 900 frames, no failure. ⏳ one full lecture (70 min) with `bench_rollcall.sh`, plus the temperature at the end. |
 
 ## 6. System architecture and connection diagrams
 
@@ -96,7 +96,7 @@ No speaker or buzzer: attendance needs no alert.
 ```mermaid
 flowchart TD
     S["Camera stream\nLiveFrames thread keeps the newest frame"] -->|"BGR frame 2560x1440 + timestamp"| SG1
-    SG1["SG-1 Detection\nYOLOv12n-face, TensorRT FP16, imgsz 1280"] -->|"faces: box [x,y,w,h] + det_conf"| SG4a
+    SG1["SG-1 Detection\nYOLOv12n-face on the GPU (PyTorch CUDA), imgsz 1280"] -->|"faces: box [x,y,w,h] + det_conf"| SG4a
     SG4a["SG-4 Tracking\nKalman + two-stage Hungarian (IoU)"] -->|"track_id per face + which tracks are due for recognition"| SG2
     SG2["SG-2 Quality + alignment\nYuNet 5 points in box, align to 112x112,\nsize / confidence / pose / light / blur gates"] -->|"aligned face 112x112x3 BGR or reject reason"| SG3
     SG3["SG-3 Recognition\nSFace 128-d embedding vs enrolled gallery"] -->|"best_match + cosine score"| SG4b
@@ -107,7 +107,7 @@ flowchart TD
 
 | Item | Team's answer |
 |---|---|
-| Module execution | **One Python program** (`integration/rollcall.py`): a main loop calls the six modules in order on each frame, plus **one reader thread** for the stream. Why: the 8 GB is shared by CPU and GPU, and separate processes would each load their own models and copy 2560x1440 frames between them. Sequential stages also make per-module latency measurable. Only SG-1 uses the GPU; SG-2/SG-3 run small OpenCV DNN models on the CPU. |
+| Module execution | **One Python program** (`integration/rollcall.py`): a main loop calls the six modules in order on each frame, plus **one reader thread** for the stream. Why: the 8 GB is shared by CPU and GPU, and separate processes would each load their own models and copy 2560x1440 frames between them. Sequential stages also make per-module latency measurable. Only SG-1 uses the GPU; SG-2/SG-3 run small OpenCV models (YuNet, SFace) on the CPU. |
 | Data exchange | **Function calls** with in-memory NumPy arrays and dicts in the frozen V1 formats (`interfaces/sg2_v1_interface.md`, `interfaces/sg3_v1_interface.md`, `interfaces/sg5_interface_v1.md`). Files only for outputs and logs. |
 
 ## 7. Performance targets and resource budget
@@ -116,21 +116,33 @@ Targets were set before testing. "Laptop (CPU)" is the measured baseline on our 
 
 | Requirement | Target | Measured on Jetson | Met? |
 |---|---|---|---|
-| End-to-end FPS | ≥ 2 FPS (SG-5 needs 2 observations/s) | ⏳ (laptop CPU: 2.96 FPS) | ⏳ |
-| End-to-end latency (frame to output) | ≤ 1 s | ⏳ (laptop CPU: 313 ms mean, 354 ms p95) | ⏳ |
-| Decision time (attendance marked) | ≤ 60 s after a student is first visible | ⏳ (laptop track log replayed through SG-5 at 2 Hz: 11.4–30 s for the 5 students marked Present) | ⏳ |
+| End-to-end FPS | ≥ 2 FPS (SG-5 needs 2 observations/s) | **2.59 FPS** (laptop CPU: 2.96) | Yes |
+| End-to-end latency (frame to output) | ≤ 1 s | **357 ms mean, 430 ms p95** (laptop CPU: 313 / 354 ms) | Yes |
+| Decision time (attendance marked) | ≤ 60 s after a student is first visible | **11.4 s** for each of the 5 students marked Present: the earliest SG-5's rule allows (20 confident sightings; this run fed SG-5 at 1.67 per second, now fixed to 2, which gives about 10 s) | Yes |
 | System-level accuracy: attendance precision / recall vs manual roll call (enrolled students) | precision ≥ 0.9, recall ≥ 0.8 | ⏳ needs the manual roll call for the test segment | ⏳ |
-| Continuous run time without failure | ≥ 70 min (one full lecture) | ⏳ (laptop: 3 min, no failure) | ⏳ |
+| Continuous run time without failure | ≥ 70 min (one full lecture) | ⏳ full 70-min lecture running (3-min segment: 900 frames, no failure) | ⏳ |
 
-Laptop run: CR #29 recording, 35:00–38:00, every 5th frame (5 FPS input), 900 frames, 25,018 SG-1 detections, 126 confirmed tracks, 14 enrolled students (`runs/rollcall_cr29_3min/summary.json`, kept local).
+Jetson run (`embedded_sg6/bench_rollcall.sh`, 25 W mode): CR #29 recording, 35:00–38:00, every 5th frame (5 FPS input), 900 frames, 25,012 SG-1 detections, 125 confirmed tracks, 2 identity conflicts resolved, 14 enrolled students. It marked the **same 5 students Present** as the laptop run on the same segment. Outputs in `runs/jetson_cr29_3min_pt/` (kept local: they contain names).
 
-| Resource (full pipeline running) | Measured value | How measured |
+Milliseconds per frame, by module (mean):
+
+| Module | Jetson (25 W) | Laptop CPU | Runs on |
+|---|---|---|---|
+| SG-1 detection | 70 | 175 | Jetson GPU |
+| SG-2 quality + alignment | 69 | 44 | CPU |
+| SG-3 recognition | 214 | 91 | CPU |
+| SG-4 tracking | 4.0 | 2.5 | CPU |
+| SG-5 decision | 0.1 | 0.1 | CPU |
+| **Total** | **357** | **313** | |
+
+| Resource (full pipeline running, Jetson) | Measured value | How measured |
 |---|---|---|
-| Memory used (of 8 GB) | ⏳ (laptop process: 903 MB peak RSS) | `tegrastats` RAM, via `embedded_sg6/bench_rollcall.sh` |
-| GPU utilisation | ⏳ | `tegrastats` GR3D_FREQ |
-| CPU utilisation | ⏳ | `tegrastats` CPU, averaged over cores |
-| Temperature after a long run | ⏳ | `tegrastats` tj after the 70-min run |
-| Heaviest module and how it was optimised | **SG-1** (175 of 313 ms per frame on laptop CPU). Optimised by: TensorRT FP16 engine on the Jetson ⏳ speed-up; `imgsz 1280` instead of 2560 (same faces, 10x faster). Also fixed: importing Ultralytics silently set OpenCV to 1 thread, making SG-3 5x slower (6 → 32 ms per face); restoring the threads halved the frame time (610 → 296 ms). SG-4 only sends tracks that are due through SG-2/SG-3 (locked tracks every 10th frame); that saved only 13.5% of calls here, because most faces in the room are not enrolled and never lock. | per-module timers in `summary.json` |
+| Memory used (of 8 GB) | **3.26 GB peak** for the whole board (7.5 GB usable), of which the RollCall process is **1.93 GB** peak RSS (PyTorch + CUDA libraries); swap unused | `tegrastats` RAM; `peak_rss_mb` in `summary.json` |
+| GPU utilisation | **13% mean**, 99% peak: the GPU finishes SG-1 in 70 ms and then waits while the CPU runs SG-2/SG-3 | `tegrastats` GR3D_FREQ |
+| CPU utilisation | **78.5% mean** over 6 cores (88% peak) | `tegrastats` CPU, averaged over cores |
+| Power | **9.9 W mean** board input | `tegrastats` VDD_IN |
+| Temperature | **58.7 °C peak** (3-min run); ⏳ after the 70-min run | `tegrastats` tj |
+| Heaviest module and how it was optimised | On the Jetson: **SG-3** (214 of 357 ms; SFace on the CPU, about 17 ms per face, 12.7 faces per frame). SG-1 was the heaviest until we moved it to the GPU: **1666 → 70 ms per frame** (24x) on the same board. Also: `imgsz 1280` instead of 2560 (same faces, 10x faster); importing Ultralytics silently set OpenCV to 1 thread, making SG-3 5x slower (6 → 32 ms per face on the laptop), and restoring the threads halved the frame time (610 → 296 ms); SG-4 only sends tracks that are due through SG-2/SG-3 (locked tracks every 10th frame), which saved 13% of calls here because most faces in the room are not enrolled and never lock. Next step: run SFace on the idle GPU. | per-module timers in `summary.json` |
 
 ## 8. Data privacy (attendance project)
 
@@ -149,12 +161,14 @@ Laptop run: CR #29 recording, 35:00–38:00, every 5th frame (5 FPS input), 900 
 | Photos of the complete setup | ⏳ |
 | Test results (FPS, latency, run time) | Section 7; `runs/*/summary.json` and `tegrastats_summary.json` from `embedded_sg6/bench_rollcall.sh`. |
 | Sources consulted | Ultralytics NVIDIA Jetson guide (https://docs.ultralytics.com/guides/nvidia-jetson/); NVIDIA Jetson Orin Nano Developer Kit user guide; OpenCV Zoo YuNet and SFace models (https://github.com/opencv/opencv_zoo); NVIDIA Jetson Linux developer guide (tegrastats, nvpmodel); SG-5's algorithm comparison (`evaluation/compare.py`). |
-| Known issues and planned fixes | 1. One student (of 15) has no usable enrollment photo: needs one front-facing photo. 2. SG-3's SFace threshold (0.363) accepts about 8% of wrong-person pairs on CCTV faces; SG-4 only locks an identity after 3 agreeing results, and the threshold will be re-checked against the manual roll call. 3. Attendance accuracy is not yet measured against a manual roll call. 4. Jetson measurements are pending (⏳ above). |
+| Known issues and planned fixes | 1. One student (of 15) has no usable enrollment photo: needs one front-facing photo. 2. SG-3's SFace threshold (0.363) accepts about 8% of wrong-person pairs on CCTV faces; SG-4 only locks an identity after 3 agreeing results, and the threshold will be re-checked against the manual roll call. 3. Attendance accuracy is not yet measured against a manual roll call. 4. On the Jetson, SG-3 runs on the CPU while the GPU is idle 87% of the time; moving SFace to the GPU is the next speed-up. 5. The PyTorch CUDA 13 build does not officially list the Orin GPU; we checked its output against the CPU (identical boxes), and the JetPack 6 route in `setup_jetson.sh` stays as the fallback. |
 
 ## Open items
 
-- [ ] Jetson facts: JetPack version, power adapter rating, SSD size, fan, case, power mode effect on FPS.
-- [ ] Jetson runs: TensorRT engine, `bench_rollcall.sh` on the 3-minute segment and on a 70-minute lecture.
+- [x] Jetson facts: JetPack 7.2 / R39.2.1, 128 GB NVMe SSD, dev-kit fan.
+- [ ] Jetson facts still open: power adapter rating, case, power mode effect on FPS (MAXN SUPER vs 25 W).
+- [x] Jetson run: `bench_rollcall.sh` on the 3-minute segment (2.59 FPS, same attendance as the laptop).
+- [ ] Jetson run: 70-minute lecture (running).
 - [ ] Manual roll call for the test segment, to get precision / recall.
 - [ ] Stream drop test (unplug Ethernet for 10 s).
 - [ ] Confirm the SG-6 members, consent and deletion date; add setup photos.
