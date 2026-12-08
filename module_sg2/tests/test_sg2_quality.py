@@ -63,10 +63,12 @@ class SG2QualityContractTests(unittest.TestCase):
 		import tempfile
 		from sg2_quality import save_sg3_npz, sg3_items
 		faces = [self.face, {**self.face, "det_conf": 0.1}, self.face]
-		out = process_frame(self.frame, faces, self.config, frame_id=9)
+		out = process_frame(self.frame, faces, self.config, frame_id=9, timestamp=1.5)
 		items = sg3_items(out, faces)
 		self.assertEqual([it["face_id"] for it in items], ["9_0", "9_2"])
 		self.assertEqual(items[0]["box"], [230.0, 150.0, 180.0, 180.0])
+		self.assertEqual((items[0]["timestamp"], items[0]["track_id"]), (1.5, None))
+		self.assertEqual(np.shape(items[0]["landmarks"]), (5, 2))
 		with tempfile.TemporaryDirectory() as tmp:
 			n = save_sg3_npz(Path(tmp) / "f.npz", out, faces)
 			with np.load(Path(tmp) / "f.npz", allow_pickle=False) as d:  # with: Windows can't delete an open file
@@ -75,6 +77,8 @@ class SG2QualityContractTests(unittest.TestCase):
 				self.assertEqual(d["faces"].dtype, np.uint8)
 				self.assertEqual(list(d["face_ids"]), ["9_0", "9_2"])
 				self.assertEqual(int(d["frame_id"]), 9)
+				self.assertEqual(float(d["timestamp"]), 1.5)
+				self.assertEqual(d["landmarks"].shape, (2, 5, 2))
 			# a frame with no accepted face still gives a valid, empty file
 			save_sg3_npz(Path(tmp) / "e.npz", process_frame(self.frame, [], self.config, 10))
 			with np.load(Path(tmp) / "e.npz") as e:
@@ -83,6 +87,7 @@ class SG2QualityContractTests(unittest.TestCase):
 	def test_empty_input_produces_empty_output(self):
 		self.assertEqual(process_frame(self.frame, [], self.config, frame_id=8), {
 			"frame_id": 8,
+			"timestamp": None,
 			"results": [],
 		})
 

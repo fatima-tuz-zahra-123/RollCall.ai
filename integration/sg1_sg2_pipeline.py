@@ -3,6 +3,8 @@
     # image, folder of images, video file, or camera index
     python integration/sg1_sg2_pipeline.py --source path/to/classroom.jpg
     python integration/sg1_sg2_pipeline.py --source path/to/clip.mp4 --every 5
+    # continuous 3-minute piece of a long lecture video for SG-4/SG-5 (5 fps, mp4 instead of JPGs)
+    python integration/sg1_sg2_pipeline.py --source lecture.mp4 --start 2100 --duration 180 --every 5 --mp4
     python integration/sg1_sg2_pipeline.py --source 0 --show                # live webcam
     # SG-1 unavailable: replay saved/mock SG-1 output (V1 JSON, see interfaces/examples/)
     python integration/sg1_sg2_pipeline.py --mock-sg1 interfaces/examples/sg2_example_input.json
@@ -18,6 +20,7 @@ Outputs in --out (default runs/sg1_sg2/):
 """
 import argparse
 import json
+import re
 import sys
 import time
 from collections import Counter
@@ -36,7 +39,7 @@ IMG_EXT = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 GREEN, RED, YELLOW, CYAN = (60, 200, 60), (40, 40, 230), (0, 220, 255), (255, 200, 0)
 
 
-def frames_from(source, every=1, max_frames=None):
+def frames_from(source, every=1, max_frames=None, start=0, duration=None):
     """Yield (frame_id, name, timestamp_s, frame_bgr) for an image, a folder, a video file or a camera index."""
     src = Path(source)
     if src.is_dir() or src.suffix.lower() in IMG_EXT:
@@ -46,18 +49,27 @@ def frames_from(source, every=1, max_frames=None):
             if img is None:
                 print(f"cannot read {p}, skipped")
                 continue
-            yield i, p.stem, None, img
+            # ponytail: frames we extracted from the class videos are named t0300s.jpg = 300 s into the video
+            ts = re.fullmatch(r"t(\d+(?:\.\d+)?)s", p.stem)
+            yield i, p.stem, float(ts[1]) if ts else None, img
         return
     cap = cv2.VideoCapture(int(source) if str(source).isdigit() else str(source))
     if not cap.isOpened():
         raise SystemExit(f"cannot open video/camera {source}")
-    i = n = 0
-    while max_frames is None or n < max_frames:
+    fps = cap.get(cv2.CAP_PROP_FPS) or 0
+    i = 0
+    if start and fps:  # jump to `start` seconds; frame_id stays the real frame number in the video
+        i = int(round(start * fps))
+        cap.set(cv2.CAP_PROP_POS_FRAMES, i)
+    end = i + duration * fps if duration and fps else None
+    n = 0
+    while (max_frames is None or n < max_frames) and (end is None or i < end):
         ok, img = cap.read()
         if not ok:
             break
         if i % every == 0:
-            yield i, f"frame_{i:06d}", cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0, img
+            ts = i / fps if fps else cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0  # webcams may report fps 0
+            yield i, f"frame_{i:06d}", ts, img
             n += 1
         i += 1
     cap.release()
@@ -118,6 +130,11 @@ def main():
     ap.add_argument("--out", default=str(REPO / "runs" / "sg1_sg2"))
     ap.add_argument("--every", type=int, default=1, help="video: process every Nth frame")
     ap.add_argument("--max-frames", type=int, default=None)
+    ap.add_argument("--start", type=float, default=0, help="video: start this many seconds in")
+    ap.add_argument("--duration", type=float, default=None, help="video: stop after this many seconds")
+    ap.add_argument("--mp4", action="store_true",
+                    help="long clips: write annotated.mp4 (1280 px wide) instead of per-frame JPGs, faces/ and sheets/"
+                         " (the sg3/*.npz files still hold every accepted face)")
     ap.add_argument("--show", action="store_true", help="display annotated frames live (q to quit)")
     a = ap.parse_args()
     if not a.source and not a.mock_sg1:
@@ -125,8 +142,9 @@ def main():
 
     cfg = sg2_quality.load_config(a.config)
     out = Path(a.out)
-    for d in ("annotated", "faces", "sheets", "sg3"):
+    for d in ("sg3",) if a.mp4 else ("annotated", "faces", "sheets", "sg3"):
         (out / d).mkdir(parents=True, exist_ok=True)
+    writer = None
 
     if a.mock_sg1:
         stream = mock_frames(a.mock_sg1)
@@ -134,7 +152,8 @@ def main():
     else:
         from sg1_adapter import SG1Detector
         detector = SG1Detector(a.weights, a.sg1_conf, a.imgsz, a.device)
-        stream = ((fid, name, ts, img, None) for fid, name, ts, img in frames_from(a.source, a.every, a.max_frames))
+        stream = ((fid, name, ts, img, None) for fid, name, ts, img
+                  in frames_from(a.source, a.every, a.max_frames, a.start, a.duration))
 
     reasons, sources = Counter(), Counter()
     sg1_ms, sg2_ms_face, n_faces, n_frames = [], [], 0, 0
@@ -145,7 +164,7 @@ def main():
                 faces = detector(frame)
                 sg1_ms.append((time.perf_counter() - t0) * 1000)
             t1 = time.perf_counter()
-            res = sg2_quality.process_frame(frame, faces, cfg, frame_id=fid)
+            res = sg2_quality.process_frame(frame, faces, cfg, frame_id=fid, timestamp=ts)
             dt2 = (time.perf_counter() - t1) * 1000
             if faces:
                 sg2_ms_face.append(dt2 / len(faces))
@@ -154,14 +173,22 @@ def main():
             for r in res["results"]:
                 reasons["accepted" if r["accept"] else r["reason"]] += 1
                 sources[r["metrics"].get("lmk_source") or "none"] += 1
-                if r["accept"]:
+                if r["accept"] and not a.mp4:
                     cv2.imwrite(str(out / "faces" / f"{name}_f{r['face_index']:03d}.png"), r["face"])
             sg2_quality.save_sg3_npz(out / "sg3" / f"{name}.npz", res, faces)
             ann = annotate(frame, faces, res["results"])
-            cv2.imwrite(str(out / "annotated" / f"{name}.jpg"), ann)
-            sheet = contact_sheet(frame, faces, res["results"])
-            if sheet is not None:
-                cv2.imwrite(str(out / "sheets" / f"{name}.jpg"), sheet)
+            if a.mp4:
+                small = cv2.resize(ann, (1280, round(ann.shape[0] * 1280 / ann.shape[1])))
+                if writer is None:
+                    src_fps = cv2.VideoCapture(a.source).get(cv2.CAP_PROP_FPS) or 25
+                    writer = cv2.VideoWriter(str(out / "annotated.mp4"), cv2.VideoWriter_fourcc(*"mp4v"),
+                                             src_fps / a.every, small.shape[1::-1])
+                writer.write(small)
+            else:
+                cv2.imwrite(str(out / "annotated" / f"{name}.jpg"), ann)
+                sheet = contact_sheet(frame, faces, res["results"])
+                if sheet is not None:
+                    cv2.imwrite(str(out / "sheets" / f"{name}.jpg"), sheet)
             acc = sum(r["accept"] for r in res["results"])
             log.write(json.dumps({"frame_id": fid, "name": name, "timestamp": ts, "sg1_faces": faces,
                                   "sg2": sg2_quality.to_json(res),
@@ -174,7 +201,10 @@ def main():
                 if cv2.waitKey(1) & 0xFF == ord("q"):
                     break
 
+    if writer is not None:
+        writer.release()
     summary = {"source": a.source or a.mock_sg1, "config": Path(a.config).name, "frames": n_frames,
+               "start_s": a.start, "duration_s": a.duration, "every": a.every,
                "faces_from_sg1": n_faces, "decisions": dict(reasons.most_common()),
                "accept_rate": round(reasons["accepted"] / n_faces, 3) if n_faces else None,
                "landmark_source": dict(sources),

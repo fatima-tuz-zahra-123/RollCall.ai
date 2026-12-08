@@ -190,30 +190,35 @@ def assess_face(frame, face, cfg):
     return r
 
 
-def process_frame(frame, faces, cfg, frame_id=None):
-    """One result per input face, same order. Empty faces -> empty results."""
+def process_frame(frame, faces, cfg, frame_id=None, timestamp=None):
+    """One result per input face, same order. Empty faces -> empty results.
+    timestamp = seconds from video start (or None); it is only carried through to the SG-3/SG-4 handoff."""
     results = []
     for i, f in enumerate(faces or []):
         res = assess_face(frame, f, cfg)
         res["face_index"] = i
         results.append(res)
-    return {"frame_id": frame_id, "results": results}
+    return {"frame_id": frame_id, "timestamp": timestamp, "results": results}
 
 
 def sg3_items(out, faces=None):
     """SG-2 -> SG-3 handoff: one dict per ACCEPTED face, ready for SFace (`recognizer.match(item["face"], None)`).
 
-        face_id  "<frame_id>_<face_index>", unique within a run (NOT a person/track ID - that comes from SG-4)
-        face     112x112x3 uint8 BGR numpy array, aligned to the ArcFace template, no normalisation
-        quality  0-1 soft score; box = SG-1 box [x, y, w, h] in frame pixels (if `faces` is given)
+        face_id    "<frame_id>_<face_index>", unique within a run (NOT a person/track ID)
+        track_id   always None: tracking is SG-4's job, SG-2 sees one frame at a time
+        face       112x112x3 uint8 BGR numpy array, aligned to the ArcFace template, no normalisation
+        quality    0-1 soft score; box = SG-1 box [x, y, w, h] in frame pixels (if `faces` is given)
+        landmarks  the 5 points (x, y) in frame pixels used for alignment (SG-1's, else our YuNet fallback)
+        timestamp  seconds from video start, or None
     """
     items = []
     for r in out["results"]:
         if not r["accept"]:
             continue
         i = r["face_index"]
-        items.append({"frame_id": out["frame_id"], "face_index": i, "face_id": f"{out['frame_id']}_{i}",
-                      "face": r["face"], "quality": r["quality"],
+        items.append({"frame_id": out["frame_id"], "timestamp": out.get("timestamp"), "face_index": i,
+                      "face_id": f"{out['frame_id']}_{i}", "track_id": None,
+                      "face": r["face"], "quality": r["quality"], "landmarks": r["landmarks"],
                       "box": [float(v) for v in faces[i]["box"]] if faces else None})
     return items
 
@@ -221,12 +226,16 @@ def sg3_items(out, faces=None):
 def save_sg3_npz(path, out, faces=None):
     """Write the SG-3 handoff for one frame as .npz (load with np.load(path, allow_pickle=False)).
     Keys: faces (N,112,112,3) uint8 BGR | face_ids (N,) str | face_index (N,) int | quality (N,) float |
-    boxes (N,4) float [x,y,w,h] | frame_id scalar. N = 0 is valid (no accepted face in this frame)."""
+    boxes (N,4) float [x,y,w,h] | landmarks (N,5,2) float | frame_id, timestamp scalars (-1 = unknown).
+    N = 0 is valid (no accepted face in this frame)."""
     items = sg3_items(out, faces)
     size = items[0]["face"].shape[0] if items else 112
+    ts = out.get("timestamp")
     np.savez_compressed(
         path,
         frame_id=np.array(-1 if out["frame_id"] is None else out["frame_id"]),
+        timestamp=np.array(-1.0 if ts is None else float(ts)),
+        landmarks=np.array([it["landmarks"] for it in items], dtype=np.float32).reshape(-1, 5, 2),
         faces=np.stack([it["face"] for it in items]) if items else np.zeros((0, size, size, 3), np.uint8),
         face_ids=np.array([it["face_id"] for it in items], dtype=str),
         face_index=np.array([it["face_index"] for it in items], dtype=np.int32),
@@ -237,7 +246,7 @@ def save_sg3_npz(path, out, faces=None):
 
 def to_json(out):
     """Same dict without the image arrays (for logging / handing metadata to SG-4/SG-5)."""
-    return {"frame_id": out["frame_id"],
+    return {"frame_id": out["frame_id"], "timestamp": out.get("timestamp"),
             "results": [{k: v for k, v in r.items() if k != "face"} for r in out["results"]]}
 
 
@@ -264,7 +273,7 @@ if __name__ == "__main__":  # self-check on synthetic data: python module_sg2/sg
     assert assess_face((frame * 0.1).astype(np.uint8), good, cfg)["reason"] in ("illumination", "blurry")
     assert assess_face(None, good, cfg)["reason"] == "bad_input"
     assert assess_face(frame, {"box": "junk"}, cfg)["reason"] == "bad_input"
-    assert process_frame(frame, [], cfg, 1) == {"frame_id": 1, "results": []}
+    assert process_frame(frame, [], cfg, 1) == {"frame_id": 1, "timestamp": None, "results": []}
     crop_cfg = {**cfg, "align": "crop"}
     assert assess_face(frame, {**good, "landmarks": None}, crop_cfg)["face"].shape == (112, 112, 3)
     print("sg2_quality self-check: 12/12 passed")
