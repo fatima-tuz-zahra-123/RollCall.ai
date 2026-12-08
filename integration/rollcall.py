@@ -1,0 +1,277 @@
+"""RollCall.ai: the whole attendance system in one program (SG-1 -> SG-2 -> SG-3 -> SG-4 -> SG-5 -> output).
+
+    # recorded lecture (repeatable test): 3 minutes from 35:00, about 5 processed frames per second
+    python integration/rollcall.py --source "lecture.mp4" --start 2100 --duration 180 --every 5 --save-video
+    # live classroom stream: the address is read from the ROLLCALL_STREAM environment variable (never from git)
+    python integration/rollcall.py --show
+    # webcam
+    python integration/rollcall.py --source 0 --show
+
+Per processed frame:
+    SG-1  YOLOv12n-face             -> face boxes + confidence
+    SG-4  Kalman + Hungarian tracker -> track IDs; picks which tracks need recognising now
+    SG-2  quality gate + alignment   -> 112x112 aligned face, or a reject reason   (only for those tracks)
+    SG-3  SFace vs enrolled gallery  -> best match + score                          (only accepted faces)
+    SG-4  identity evidence          -> locks a student ID to a track after 3 agreeing SG-3 calls
+    SG-5  N-of-M decision            -> Present / Absent / Uncertain per enrolled student
+Outputs in --out: attendance.csv/.json (rewritten every 30 s and at the end), tracks.jsonl (the SG-4 -> SG-5
+records), summary.json (FPS, latency per module, memory), annotated.mp4 with --save-video.
+"""
+import argparse
+import csv
+import json
+import os
+import sys
+import threading
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+import psutil
+
+REPO = Path(__file__).resolve().parents[1]
+for p in (REPO, REPO / "integration", REPO / "module_sg2"):
+    sys.path.insert(0, str(p))
+import sg2_quality  # noqa: E402
+from module_sg4.tracker import FaceTracker, UNKNOWN  # noqa: E402
+from module_sg5.algo_a import NofM  # noqa: E402
+from module_sg5.algo_b import EvidenceAccum  # noqa: E402
+from module_sg5.interface import Observation  # noqa: E402
+from sg1_adapter import DEFAULT_WEIGHTS  # noqa: E402
+
+GREEN, YELLOW, RED = (60, 200, 60), (0, 210, 255), (60, 60, 230)
+
+
+class FileFrames:
+    """Recorded video: every Nth frame between --start and --start + --duration. timestamp = frame / fps."""
+
+    def __init__(self, path, every=1, start=0.0, duration=None):
+        self.cap = cv2.VideoCapture(str(path))
+        if not self.cap.isOpened():
+            raise SystemExit(f"cannot open {path}")
+        self.fps = self.cap.get(cv2.CAP_PROP_FPS) or 25.0
+        self.i = int(round(start * self.fps))
+        self.cap.set(cv2.CAP_PROP_POS_FRAMES, self.i)
+        self.end = self.i + duration * self.fps if duration else None
+        self.every, self.drops = every, 0
+
+    def read(self):
+        while self.end is None or self.i < self.end:
+            ok = self.cap.grab()
+            if not ok:
+                return None
+            i, self.i = self.i, self.i + 1
+            if i % self.every == 0:
+                ok, frame = self.cap.retrieve()
+                if ok:
+                    return i, i / self.fps, frame
+        return None
+
+
+class LiveFrames:
+    """Camera or network stream. A background thread keeps only the NEWEST frame, so a slow pipeline skips
+    frames instead of falling behind the live feed; if the stream drops it reconnects every 2 s."""
+
+    def __init__(self, source):
+        self.source = int(source) if str(source).isdigit() else source
+        self.frame, self.n, self.drops, self.t0 = None, 0, 0, time.time()
+        self.cond, self.stop = threading.Condition(), False
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        cap = None
+        while not self.stop:
+            if cap is None:
+                cap = cv2.VideoCapture(self.source)
+                if not cap.isOpened():
+                    cap = None
+                    time.sleep(2)
+                    continue
+            ok, frame = cap.read()
+            if not ok:
+                cap.release()
+                cap = None
+                self.drops += 1
+                print(f"[stream] dropped, reconnecting (drop #{self.drops})")
+                time.sleep(2)
+                continue
+            with self.cond:
+                self.frame, self.n = frame, self.n + 1
+                self.cond.notify()
+
+    def read(self, last=[0]):
+        with self.cond:
+            self.cond.wait_for(lambda: self.n != last[0] or self.stop, timeout=30)
+            if self.n == last[0]:
+                return None          # nothing for 30 s: give up, the caller writes the final attendance
+            last[0] = self.n
+            return self.n, time.time() - self.t0, self.frame
+
+
+def load_names():
+    """Pseudonymous student ID -> folder name, from SG-3's LOCAL lookup (never committed)."""
+    p = REPO / "module_sg3" / "gallery_class" / "student_lookup.private.json"
+    return {k: v.get("source_label", k) for k, v in json.loads(p.read_text()).items()} if p.exists() else {}
+
+
+def write_attendance(out, decisions, names, t):
+    rows = [dict(student_id=s, name=names.get(s, s), **{k: v for k, v in d.to_dict().items() if k != "student_id"})
+            for s, d in sorted(decisions.items(), key=lambda kv: names.get(kv[0], kv[0]))]
+    (out / "attendance.json").write_text(json.dumps({"session_time_s": round(t, 1), "students": rows}, indent=2))
+    with open(out / "attendance.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=["name", "student_id", "status", "first_seen", "last_seen",
+                                          "decision_time", "total_confident_time", "decision_confidence"],
+                           extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+
+
+def draw(frame, tracks, names, decider, t, fps):
+    out = frame.copy()
+    th = max(1, round(max(frame.shape[:2]) / 900))
+    for tr in tracks:
+        x1, y1, x2, y2 = map(int, tr.box)
+        col = GREEN if tr.locked else (YELLOW if tr.n_obs else RED)
+        label = f"T{tr.tid} " + (names.get(tr.sid, tr.sid) if tr.locked else "?")
+        cv2.rectangle(out, (x1, y1), (x2, y2), col, th)
+        cv2.putText(out, label, (x1, max(12, y1 - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.4 * th, col, th, cv2.LINE_AA)
+    present = sum(d.status == "Present" for d in decider.d.values())
+    banner = f"t={t:7.1f}s  {fps:4.1f} FPS  tracks={len(tracks)}  present {present}/{len(decider.roster)}"
+    cv2.rectangle(out, (0, 0), (out.shape[1], 34 * th), (20, 20, 20), -1)
+    cv2.putText(out, banner, (10, 24 * th), cv2.FONT_HERSHEY_SIMPLEX, 0.7 * th, (255, 255, 255), th, cv2.LINE_AA)
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--source", default=os.environ.get("ROLLCALL_STREAM"),
+                    help="video file, camera index or stream URL (default: $ROLLCALL_STREAM)")
+    ap.add_argument("--start", type=float, default=0, help="video file: start this many seconds in")
+    ap.add_argument("--duration", type=float, default=None, help="video file: stop after this many seconds")
+    ap.add_argument("--every", type=int, default=5, help="video file: process every Nth frame (25 fps / 5 = 5 fps)")
+    ap.add_argument("--weights", default=str(DEFAULT_WEIGHTS), help="SG-1 model: .pt, or a TensorRT .engine on the Jetson")
+    ap.add_argument("--imgsz", type=int, default=1280)
+    ap.add_argument("--device", default=None)
+    ap.add_argument("--sg2-config", default=str(REPO / "module_sg2" / "config" / "cctv_v3.json"))
+    ap.add_argument("--algo", choices=("A", "B"), default="A", help="SG-5: A = N-of-M (their pick), B = evidence")
+    ap.add_argument("--out", default=str(REPO / "runs" / "rollcall"))
+    ap.add_argument("--save-video", action="store_true", help="write annotated.mp4 (1280 wide)")
+    ap.add_argument("--show", action="store_true", help="show the annotated video live (q to stop)")
+    a = ap.parse_args()
+    if not a.source:
+        ap.error("give --source or set ROLLCALL_STREAM")
+
+    from module_sg3.api import RecognitionService
+    from module_sg3.sg3_core import load_config, make_recognizer
+    from sg1_adapter import SG1Detector
+
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    sg1 = SG1Detector(a.weights, imgsz=a.imgsz, device=a.device)
+    sg2_cfg = sg2_quality.load_config(a.sg2_config)
+    rec = make_recognizer("sface", load_config())
+    rec.load()                                           # SG-3's enrolled gallery (local, git-ignored)
+    sg3 = RecognitionService(rec)
+    roster, names = sorted(rec.gallery), load_names()
+    tracker = FaceTracker()
+    decider = NofM(roster, T=0.8, N=20, window=60.0) if a.algo == "A" else \
+        EvidenceAccum(roster, T_min=0.7, tau=20.0, on_thr=12.0, off_thr=6.0)   # SG-5's best settings
+    live = not Path(str(a.source)).is_file()
+    frames = LiveFrames(a.source) if live else FileFrames(a.source, a.every, a.start, a.duration)
+
+    proc, writer = psutil.Process(), None
+    ms = {k: [] for k in ("sg1", "sg4", "sg2", "sg3", "sg5", "total")}
+    n, t, t_start, last_save, peak_rss, sg2_calls, sg3_calls = 0, 0.0, None, 0.0, 0, 0, 0
+    log = open(out / "tracks.jsonl", "w")
+    wall0 = time.perf_counter()
+    try:
+        while True:
+            item = frames.read()
+            if item is None:
+                break
+            fid, t, frame = item
+            t_start = t if t_start is None else t_start
+            c0 = time.perf_counter()
+            faces = sg1(frame)                                                       # SG-1
+            c1 = time.perf_counter()
+            visible = tracker.step(faces)                                            # SG-4 tracking
+            due = tracker.due(visible)
+            c2 = time.perf_counter()
+            res = sg2_quality.process_frame(frame, [faces[tr.det_index] for tr in due], sg2_cfg, fid, t)  # SG-2
+            sg2_calls += len(due)
+            c3 = time.perf_counter()
+            for tr, r in zip(due, res["results"]):                                   # SG-3 on accepted faces
+                if not r["accept"]:
+                    tr.add_obs(None, None, tracker.f)
+                    continue
+                e = sg3.recognize_face({"frame_id": fid, "face_id": tr.tid, "aligned_face": r["face"],
+                                        "quality_pass": True})
+                sg3_calls += 1
+                tr.add_obs(e["best_match"], e["score"], tracker.f)                   # SG-4 identity evidence
+                tr.quality = r["quality"]
+            tracker.resolve_conflicts()
+            c4 = time.perf_counter()
+            obs = [Observation(t, tr.tid, tr.sid if tr.locked else UNKNOWN, tr.confidence(),
+                               getattr(tr, "quality", 1.0)) for tr in visible]
+            decider.update(t, obs)                                                   # SG-5
+            c5 = time.perf_counter()
+            for k, v in zip(ms, (c1 - c0, c2 - c1, c3 - c2, c4 - c3, c5 - c4, c5 - c0)):
+                ms[k].append(v * 1000)
+            log.write(json.dumps({"frame_id": fid, "timestamp": round(t, 3),
+                                  "tracks": [{**o.__dict__, "box": [round(float(v), 1) for v in tr.box]}
+                                             for o, tr in zip(obs, visible)]}) + "\n")
+            n += 1
+            peak_rss = max(peak_rss, proc.memory_info().rss)
+            fps = n / (time.perf_counter() - wall0)
+            if t - last_save >= 30:
+                write_attendance(out, decider.d, names, t)
+                last_save = t
+                print(f"t={t:7.1f}s  frames={n}  {fps:.1f} FPS  tracks={len(visible)}  "
+                      f"present={sum(d.status == 'Present' for d in decider.d.values())}/{len(roster)}")
+            if a.save_video or a.show:
+                vis = draw(frame, visible, names, decider, t, fps)
+                if a.save_video:
+                    small = cv2.resize(vis, (1280, round(vis.shape[0] * 1280 / vis.shape[1])))
+                    if writer is None:
+                        rate = (frames.fps / a.every) if not live else max(1.0, fps)
+                        writer = cv2.VideoWriter(str(out / "annotated.mp4"), cv2.VideoWriter_fourcc(*"mp4v"),
+                                                 rate, small.shape[1::-1])
+                    writer.write(small)
+                if a.show:
+                    cv2.imshow("RollCall.ai", vis)
+                    if cv2.waitKey(1) & 0xFF == ord("q"):
+                        break
+    except KeyboardInterrupt:
+        print("stopped by user")
+    finally:
+        log.close()
+        if writer is not None:
+            writer.release()
+        if live:
+            frames.stop = True
+        final = decider.finalize(t)
+        write_attendance(out, final, names, t)
+        wall = time.perf_counter() - wall0
+        stat = lambda v: {"mean": round(float(np.mean(v[1:] or v)), 2), "p95": round(float(np.percentile(v[1:] or v, 95)), 2)} if v else None
+        summary = {
+            "source": "live stream" if live and "://" in str(a.source) else str(a.source),
+            "start_s": a.start, "session_s": round(t - (t_start or 0), 1), "processed_frames": n,
+            "every": a.every, "sg1_weights": Path(a.weights).name, "imgsz": a.imgsz, "sg5_algo": a.algo,
+            "fps_end_to_end": round(n / wall, 2) if wall else None,
+            "ms_per_frame": {k: stat(v) for k, v in ms.items()},
+            "sg2_calls": sg2_calls, "sg3_calls": sg3_calls, "detections": tracker.stats["detections"],
+            "recognition_saved": round(1 - sg2_calls / max(1, tracker.stats["detections"]), 3),
+            "tracks_confirmed": tracker.stats["confirmed_tracks"], "conflicts_resolved": tracker.stats["conflicts_resolved"],
+            "stream_drops": frames.drops, "peak_rss_mb": round(peak_rss / 2 ** 20),
+            "attendance": {s: sum(d.status == s for d in final.values()) for s in ("Present", "Uncertain", "Absent")},
+            "enrolled": len(roster),
+        }
+        (out / "summary.json").write_text(json.dumps(summary, indent=2))
+        print(json.dumps(summary, indent=2))
+        if a.show:
+            cv2.destroyAllWindows()
+
+
+if __name__ == "__main__":
+    main()

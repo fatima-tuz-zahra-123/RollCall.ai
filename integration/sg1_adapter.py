@@ -43,8 +43,14 @@ class SG1Detector:
     """Thin wrapper around SG-1's model with the same settings as `run.py predict`."""
 
     def __init__(self, weights=DEFAULT_WEIGHTS, conf=0.25, imgsz=1280, device=None):
+        import os
+
+        import cv2
         from ultralytics import YOLO
 
+        # Importing ultralytics calls cv2.setNumThreads(0) (single-threaded OpenCV). That made SG-3's SFace
+        # 6 -> 32 ms per face and slowed SG-2's YuNet too (measured 2026-12-08), so give OpenCV its threads back.
+        cv2.setNumThreads(os.cpu_count() or 4)
         self.model = YOLO(str(weights))
         self.conf, self.imgsz, self.device = conf, imgsz, device
 
