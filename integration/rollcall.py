@@ -40,7 +40,8 @@ from module_sg5.algo_b import EvidenceAccum  # noqa: E402
 from module_sg5.interface import Observation  # noqa: E402
 from sg1_adapter import DEFAULT_WEIGHTS  # noqa: E402
 
-GREEN, YELLOW, RED = (60, 200, 60), (0, 210, 255), (60, 60, 230)
+GREEN, YELLOW, RED, GREY = (60, 200, 60), (0, 210, 255), (60, 60, 230), (170, 170, 170)
+NO_PHOTO = "Not enrolled (no usable photo)"
 
 
 class FileFrames:
@@ -115,10 +116,18 @@ def load_names():
     return {k: v.get("source_label", k) for k, v in json.loads(p.read_text()).items()} if p.exists() else {}
 
 
-def write_attendance(out, decisions, names, t):
+def write_attendance(out, decisions, names, t, not_enrolled_peak=0):
+    """Enrolled students get Present / Absent / Uncertain. Class-list students with no usable
+    enrollment photo are listed as not enrolled: the system cannot recognise them yet."""
     rows = [dict(student_id=s, name=names.get(s, s), **{k: v for k, v in d.to_dict().items() if k != "student_id"})
-            for s, d in sorted(decisions.items(), key=lambda kv: names.get(kv[0], kv[0]))]
-    (out / "attendance.json").write_text(json.dumps({"session_time_s": round(t, 1), "students": rows}, indent=2))
+            for s, d in decisions.items()]
+    rows += [dict(student_id=s, name=n, status=NO_PHOTO) for s, n in names.items() if s not in decisions]
+    rows.sort(key=lambda r: r["name"])
+    (out / "attendance.json").write_text(json.dumps({
+        "session_time_s": round(t, 1), "class_list": len(rows), "enrolled": len(decisions),
+        "not_enrolled_faces_peak": not_enrolled_peak,   # most not-enrolled faces seen in one frame
+        "note": "Only students in the enrollment photo set can be recognised; every other face is not enrolled.",
+        "students": rows}, indent=2))
     with open(out / "attendance.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=["name", "student_id", "status", "first_seen", "last_seen",
                                           "decision_time", "total_confident_time", "decision_confidence"],
@@ -132,12 +141,18 @@ def draw(frame, tracks, names, decider, t, fps):
     th = max(1, round(max(frame.shape[:2]) / 900))
     for tr in tracks:
         x1, y1, x2, y2 = map(int, tr.box)
-        col = GREEN if tr.locked else (YELLOW if tr.n_obs else RED)
-        label = f"T{tr.tid} " + (names.get(tr.sid, tr.sid) if tr.locked else "?")
+        if tr.locked:
+            col, label = GREEN, names.get(tr.sid, tr.sid)
+        elif tr.not_enrolled:
+            col, label = GREY, "not enrolled"
+        else:
+            col, label = (YELLOW if tr.n_obs else RED), "checking"
         cv2.rectangle(out, (x1, y1), (x2, y2), col, th)
-        cv2.putText(out, label, (x1, max(12, y1 - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.4 * th, col, th, cv2.LINE_AA)
+        cv2.putText(out, f"T{tr.tid} {label}", (x1, max(12, y1 - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.4 * th, col, th,
+                    cv2.LINE_AA)
     present = sum(d.status == "Present" for d in decider.d.values())
-    banner = f"t={t:7.1f}s  {fps:4.1f} FPS  tracks={len(tracks)}  present {present}/{len(decider.roster)}"
+    banner = (f"t={t:7.1f}s  {fps:4.1f} FPS  present {present}/{len(decider.roster)} enrolled  "
+              f"not enrolled in view {sum(tr.not_enrolled for tr in tracks)}")
     cv2.rectangle(out, (0, 0), (out.shape[1], 34 * th), (20, 20, 20), -1)
     cv2.putText(out, banner, (10, 24 * th), cv2.FONT_HERSHEY_SIMPLEX, 0.7 * th, (255, 255, 255), th, cv2.LINE_AA)
     return out
@@ -185,7 +200,7 @@ def main():
     proc, writer = psutil.Process(), None
     ms = {k: [] for k in ("sg1", "sg4", "sg2", "sg3", "sg5", "total")}
     n, t, t_start, last_save, peak_rss, sg2_calls, sg3_calls = 0, 0.0, None, 0.0, 0, 0, 0
-    next_sg5 = -1e9
+    next_sg5, ne_peak = -1e9, 0
     log = open(out / "tracks.jsonl", "w")
     wall0 = time.perf_counter()
     try:
@@ -226,13 +241,15 @@ def main():
             for k, v in zip(ms, (c1 - c0, c2 - c1, c3 - c2, c4 - c3, c5 - c4, c5 - c0)):
                 ms[k].append(v * 1000)
             log.write(json.dumps({"frame_id": fid, "timestamp": round(t, 3),
-                                  "tracks": [{**o.__dict__, "box": [round(float(v), 1) for v in tr.box]}
+                                  "tracks": [{**o.__dict__, "not_enrolled": tr.not_enrolled,
+                                              "box": [round(float(v), 1) for v in tr.box]}
                                              for o, tr in zip(obs, visible)]}) + "\n")
+            ne_peak = max(ne_peak, sum(tr.not_enrolled for tr in visible))
             n += 1
             peak_rss = max(peak_rss, proc.memory_info().rss)
             fps = n / (time.perf_counter() - wall0)
             if t - last_save >= 30:
-                write_attendance(out, decider.d, names, t)
+                write_attendance(out, decider.d, names, t, ne_peak)
                 last_save = t
                 print(f"t={t:7.1f}s  frames={n}  {fps:.1f} FPS  tracks={len(visible)}  "
                       f"present={sum(d.status == 'Present' for d in decider.d.values())}/{len(roster)}")
@@ -258,7 +275,7 @@ def main():
         if live:
             frames.stop = True
         final = decider.finalize(t)
-        write_attendance(out, final, names, t)
+        write_attendance(out, final, names, t, ne_peak)
         wall = time.perf_counter() - wall0
         stat = lambda v: {"mean": round(float(np.mean(v[1:] or v)), 2), "p95": round(float(np.percentile(v[1:] or v, 95)), 2)} if v else None
         summary = {
@@ -273,6 +290,8 @@ def main():
             "stream_drops": frames.drops, "peak_rss_mb": round(peak_rss / 2 ** 20),
             "attendance": {s: sum(d.status == s for d in final.values()) for s in ("Present", "Uncertain", "Absent")},
             "enrolled": len(roster),
+            "class_list_without_photo": sum(s not in final for s in names),
+            "not_enrolled_faces_peak": ne_peak,
         }
         (out / "summary.json").write_text(json.dumps(summary, indent=2))
         print(json.dumps(summary, indent=2))

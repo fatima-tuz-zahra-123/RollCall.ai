@@ -28,6 +28,7 @@ P = dict(
     RECOG_UNLOCKED=1, RECOG_LOCKED=10,   # recognition interval in processed frames
     ID_THR=0.363, ID_MARGIN=0.05,        # SG-3's SFace threshold; top1 - top2 margin
     LOCK_MIN_OBS=3, UNLOCK_OBS=4,
+    NOT_ENROLLED_OBS=5,                  # usable SG-3 results with no lock -> show as "not enrolled"
 )
 
 
@@ -108,6 +109,12 @@ class Track:
 
     def needs_recog(self, f, p=P):
         return f - self.last_recog >= (p["RECOG_LOCKED"] if self.locked else p["RECOG_UNLOCKED"])
+
+    @property
+    def not_enrolled(self):
+        """Enough usable faces and still matches no enrolled student: someone outside the class list.
+        Display only; it flips to the name if later evidence locks an identity."""
+        return not self.locked and self.n_obs >= P["NOT_ENROLLED_OBS"]
 
     def confidence(self):
         """Identity confidence for SG-5 (0-1): share of SG-3 calls on this track that named the locked student."""
@@ -214,7 +221,13 @@ if __name__ == "__main__":  # self-check: python module_sg4/tracker.py
     t1 = vis[0]
     for s in (0.50, 0.55, 0.52):
         t1.add_obs("S_a", s, trk.f)
-    assert t1.locked and t1.sid == "S_a" and t1.confidence() == 1.0
+    assert t1.locked and t1.sid == "S_a" and t1.confidence() == 1.0 and not t1.not_enrolled
+    stranger = Track(99, [0, 0, 40, 50], 0.9, 0, trk.f)
+    for s in (0.20, 0.25, 0.22, 0.18):                   # best matches below SG-3's threshold
+        stranger.add_obs("S_a", s, trk.f)
+    assert not stranger.not_enrolled                     # 4 results: still checking
+    stranger.add_obs("S_b", 0.21, trk.f)
+    assert stranger.not_enrolled and not stranger.locked
     t2 = vis[1]
     for s in (0.60, 0.61, 0.62):
         t2.add_obs("S_a", s, trk.f)
