@@ -185,7 +185,7 @@ def main():
     proc, writer = psutil.Process(), None
     ms = {k: [] for k in ("sg1", "sg4", "sg2", "sg3", "sg5", "total")}
     n, t, t_start, last_save, peak_rss, sg2_calls, sg3_calls = 0, 0.0, None, 0.0, 0, 0, 0
-    last_sg5 = -1e9
+    next_sg5 = -1e9
     log = open(out / "tracks.jsonl", "w")
     wall0 = time.perf_counter()
     try:
@@ -217,9 +217,11 @@ def main():
             c4 = time.perf_counter()
             obs = [Observation(t, tr.tid, tr.sid if tr.locked else UNKNOWN, tr.confidence(),
                                getattr(tr, "quality", 1.0)) for tr in visible]
-            if t - last_sg5 >= 1 / a.sg5_hz - 1e-6:   # SG-5's N/window were tuned at 2 observations per second
+            if t >= next_sg5 - 1e-6:   # SG-5's N/window were tuned at 2 observations per second
                 decider.update(t, obs)                                               # SG-5
-                last_sg5 = t
+                # step the schedule, not "last = t": with frames every 0.2 s or 0.4 s that
+                # gave 1.67 or 1.25 per second; this keeps the average at sg5_hz
+                next_sg5 = max(next_sg5 + 1 / a.sg5_hz, t)
             c5 = time.perf_counter()
             for k, v in zip(ms, (c1 - c0, c2 - c1, c3 - c2, c4 - c3, c5 - c4, c5 - c0)):
                 ms[k].append(v * 1000)
