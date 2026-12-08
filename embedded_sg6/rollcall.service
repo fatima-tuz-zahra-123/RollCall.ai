@@ -17,7 +17,7 @@ Wants=network-online.target
 User=rameen
 WorkingDirectory=/home/rameen/RollCall.ai
 EnvironmentFile=/home/rameen/.rollcall.env
-ExecStart=/bin/bash -c 'exec /home/rameen/venvs/rollcall/bin/python integration/rollcall.py --weights module_sg1/weights/yolov12n-face.engine --out runs/live/$(date +%%Y%%m%%d_%%H%%M%%S)'
+ExecStart=/bin/bash -c 'exec /home/rameen/venvs/rollcall/bin/python integration/rollcall.py --out runs/live/$(date +%%Y%%m%%d_%%H%%M%%S)'
 Restart=always
 RestartSec=5
 

@@ -12,6 +12,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 OUT="${OUT:-runs/jetson_bench}"
 mkdir -p "$OUT"
+OUT="$(cd "$OUT" && pwd)"   # tegrastats --start runs from /, so it needs an absolute log path
 rm -f "$OUT/tegrastats.log"
 tegrastats --interval 1000 --logfile "$OUT/tegrastats.log" --start
 trap 'tegrastats --stop >/dev/null 2>&1 || true' EXIT

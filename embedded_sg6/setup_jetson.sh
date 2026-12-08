@@ -33,15 +33,22 @@ die()  { echo -e "\033[1;31mERROR: $*\033[0m" >&2; exit 1; }
 say "1/7 Checking the board"
 [[ -f /etc/nv_tegra_release ]] || die "This is not a Jetson. Run this script ON the Jetson."
 head -1 /etc/nv_tegra_release
-grep -q "R36" /etc/nv_tegra_release || die "Expected Jetson Linux R36 (JetPack 6). Re-flash with flash/flash_jetson.sh."
+# JetPack 6 = R36 (Ubuntu 22.04, Python 3.10). JetPack 7 = R39 (Ubuntu 24.04, Python 3.12):
+# there the normal PyTorch CUDA 13 build from download.pytorch.org runs on the Orin GPU
+# (checked 8 Dec 2026: same boxes as CPU, 0.00 px apart) and brings its own CUDA libraries.
+if grep -q "R39" /etc/nv_tegra_release; then JP=7
+elif grep -q "R36" /etc/nv_tegra_release; then JP=6
+else die "Expected Jetson Linux R36 (JetPack 6) or R39 (JetPack 7)."; fi
+TORCH_VER=$([[ $JP == 7 ]] && echo 2.14 || echo 2.10)
 [[ -f "$REQS" ]] || die "Missing $REQS. Run this from the cloned repo."
 ping -c1 -W3 pypi.org >/dev/null 2>&1 || die "No internet. Connect Ethernet or Wi-Fi first (see SETUP.md)."
 
 # ---- 1. system packages ------------------------------------------------------
 say "2/7 Installing system packages (CUDA, TensorRT, tools)"
 sudo apt-get update
-sudo apt-get install -y nvidia-jetpack python3-pip python3-venv python3-dev \
-  git v4l-utils libopenblas-dev wget
+sudo apt-get install -y python3-pip python3-venv python3-dev git v4l-utils libopenblas-dev wget
+# JetPack 7: skip the multi-GB nvidia-jetpack apt install, the pip PyTorch carries CUDA itself
+[[ $JP == 6 ]] && sudo apt-get install -y nvidia-jetpack
 
 # CUDA on PATH for every login
 if ! grep -q "/usr/local/cuda/bin" ~/.bashrc; then
@@ -88,16 +95,20 @@ python -m pip install -U pip wheel
 
 # Install the Jetson GPU builds FIRST, so pip does not download the normal
 # PyTorch (which cannot use the Jetson GPU) when installing ultralytics.
-if ! python -c "import torch, sys; sys.exit(0 if torch.__version__.startswith('2.10') else 1)" 2>/dev/null; then
+if ! python -c "import torch, sys; sys.exit(0 if torch.__version__.startswith('$TORCH_VER') else 1)" 2>/dev/null; then
   pip uninstall -y torch torchvision onnxruntime onnxruntime-gpu >/dev/null 2>&1 || true
-  pip install "$TORCH_WHL" "$TORCHVISION_WHL" "$ORT_GPU_WHL"
+  if [[ $JP == 7 ]]; then
+    pip install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu130
+  else
+    pip install "$TORCH_WHL" "$TORCHVISION_WHL" "$ORT_GPU_WHL"
+  fi
 fi
-pip install -r "$REQS"
-python -c "import torch, sys; sys.exit(0 if torch.__version__.startswith('2.10') else 1)" \
+pip install -r "$REQS" scipy
+python -c "import torch, sys; sys.exit(0 if torch.__version__.startswith('$TORCH_VER') else 1)" \
   || die "pip replaced the Jetson PyTorch build. Check requirements-jetson.txt for a package that pins torch."
 
-# cuDSS: a library the Jetson PyTorch build needs
-if ! dpkg -s cudss >/dev/null 2>&1; then
+# cuDSS: a library the JetPack 6 PyTorch build needs
+if [[ $JP == 6 ]] && ! dpkg -s cudss >/dev/null 2>&1; then
   TMP_DEB="/tmp/$(basename "$CUDSS_DEB_URL")"
   wget -q --show-progress -O "$TMP_DEB" "$CUDSS_DEB_URL"
   sudo dpkg -i "$TMP_DEB"
@@ -111,8 +122,8 @@ grep -q "venvs/rollcall/bin/activate" ~/.bashrc || echo "source ${VENV}/bin/acti
 
 # ---- 6. verify ---------------------------------------------------------------
 say "7/7 Checking everything works"
-python - <<'EOF'
-import sys
+JP=$JP python - <<'EOF'
+import os, sys
 ok = True
 def check(name, fn):
     global ok
@@ -125,8 +136,9 @@ def check(name, fn):
 check("Python", lambda: sys.version.split()[0])
 check("OpenCV", lambda: __import__("cv2").__version__)
 check("NumPy", lambda: __import__("numpy").__version__)
-check("TensorRT", lambda: __import__("tensorrt").__version__)
-check("ONNX Runtime providers", lambda: __import__("onnxruntime").get_available_providers())
+if os.environ["JP"] == "6":   # JetPack 7 runs SG-1 on the GPU through PyTorch, no TensorRT/ORT needed
+    check("TensorRT", lambda: __import__("tensorrt").__version__)
+    check("ONNX Runtime providers", lambda: __import__("onnxruntime").get_available_providers())
 def torch_gpu():
     import torch
     assert torch.cuda.is_available(), f"torch {torch.__version__} cannot see the GPU"
