@@ -10,7 +10,7 @@
 | Project | **Attendance** (Project 1: Automatic Class Attendance Monitoring) |
 | Group number | G2-A2 |
 | Group leader | Rameen Khan |
-| SG-6 members | Rameen Khan ⏳ (confirm the full SG-6 list) |
+| SG-6 members | Rameen Khan (the only SG-6 member) |
 | Date of submission | 10 December 2026 |
 
 ## 2. Common platform
@@ -26,7 +26,7 @@
 | Software stack | Python 3.12, **PyTorch 2.14.1 + torchvision 0.29.1, CUDA 13.0 build** (from download.pytorch.org; it brings its own CUDA and cuDNN libraries, so no JetPack CUDA toolkit install), Ultralytics 8.4.173 (YOLOv12n), OpenCV 5.1 (YuNet + SFace), NumPy, SciPy (Hungarian), in `~/venvs/rollcall`. PyTorch warns that this build does not list the Orin GPU (compute 8.7), so we checked it: YOLOv12n-face on the GPU gave the same 29 faces as on the CPU, boxes 0.00 px apart. TensorRT is not installed on JetPack 7 here; SG-1 runs on the GPU through PyTorch. |
 | Start-up method | Command (section 5), or auto-start: `embedded_sg6/rollcall.service` (systemd) starts RollCall on boot and restarts it 5 s after any stop. |
 | Power mode | **MAXN SUPER** + `sudo jetson_clocks` for the demo (CPU 1.728 GHz). Switching to it needs a reboot: `echo YES \| sudo nvpmodel -m 2`. Effect on the same 3-minute segment: 25 W 357 ms/frame, 25 W + `jetson_clocks` 333 ms, **MAXN SUPER 279 ms (3.49 FPS)**, at 9.9 → 13.3 W. The 70-minute run was in 25 W. |
-| Enclosure and cabling | ⏳ case / mounting, and how cables are fixed. |
+| Enclosure and cabling | No case: the dev kit sits on its own stand on the lab desk, fan on top, with free air around it. Cables: 19 V power, DisplayPort (to the monitor through a DP adapter), 2 x USB (keyboard, mouse), Ethernet. Photos: `embedded_sg6/photos/`. |
 
 ## 3. Project 1: Automatic Class Attendance Monitoring
 
@@ -34,11 +34,11 @@
 
 | Item | Team's answer |
 |---|---|
-| Network connection | Jetson on Ethernet in the same LAN as the classroom camera/NVR. ⏳ confirm stream address and access with the lab engineer. |
+| Network connection | Jetson on Ethernet in the campus LAN (the same network the classroom camera/NVR would be on). We were not given access to the live classroom stream, so every result here comes from the classroom recordings, read through the same `rollcall.py` path. |
 | Reading the stream | OpenCV `VideoCapture` (FFmpeg backend) on the stream URL, in a background thread (`LiveFrames` in `integration/rollcall.py`). |
 | Stream configuration | The URL (with its login) is in the `ROLLCALL_STREAM` environment variable, loaded from `~/.rollcall.env` on the Jetson (`chmod 600`). It is never in the code or in git. |
 | Latency | The reader thread keeps only the **newest** frame. If the pipeline is slower than the camera, old frames are skipped, so the output never falls behind the live feed. SG-5 gets observations at a fixed 2 per second (the rate its thresholds were tuned at), whatever the FPS. |
-| Interruptions | If a read fails: release, reconnect every 2 s, count the drop (`stream_drops` in `summary.json`). Tracker and attendance state stay in memory during a drop; attendance is written to disk every 30 s. After 30 s with no frame the program writes the final attendance and exits, and the service restarts it into a new folder (earlier files are kept). ⏳ test by unplugging the Ethernet for 10 s. |
+| Interruptions | If a read fails: release, reconnect every 2 s, count the drop (`stream_drops` in `summary.json`). Tracker and attendance state stay in memory during a drop; attendance is written to disk every 30 s. After 30 s with no frame the program writes the final attendance and exits, and the service restarts it into a new folder (earlier files are kept). Not tested on a live stream: we had no access to one (all results are from the recordings). |
 | Resolution and FPS | The classroom recordings are 2560x1440 at 25 fps. SG-1 runs at `imgsz 1280`: in our SG-1 review, 1280 and 2560 found the same faces and 2560 was 10x slower. Achieved FPS: section 7. |
 
 ### 3.2 Own camera
@@ -154,13 +154,13 @@ Milliseconds per frame, by module (mean):
 | Storage | Enrollment photos, the SFace gallery (128-d embeddings) and attendance files are stored only on the Jetson's SSD and one group member's laptop. Students are stored under pseudonymous IDs (`S` + hash); the ID-to-name lookup is a separate private file (`module_sg3/gallery_class/student_lookup.private.json`). |
 | Access | Group members with the Jetson login, and the course staff during the evaluation. |
 | GitHub | `.gitignore` blocks `private_data/`, `private_runs/`, `runs/`, `module_sg3/gallery_class*/`, `*.mp4`, `*.npz`, `*.heic`. The repo holds code and aggregate numbers only; no face images, videos, embeddings or names. |
-| Deletion | After the final evaluation and grading, the gallery, enrollment photos, recordings and run outputs are deleted from the Jetson and the laptop. ⏳ agree the date. |
+| Deletion | After the final evaluation of the project, the gallery, enrollment photos, recordings and run outputs are deleted from the Jetson and the laptop. |
 
 ## 9. Evidence and sources
 
 | Item | Team's answer |
 |---|---|
-| Photos of the complete setup | ⏳ |
+| Photos of the complete setup | `embedded_sg6/photos/setup_desk.jpg` (Jetson, monitor, keyboard/mouse, Ethernet; terminal text blurred) and `embedded_sg6/photos/jetson_board.jpg` (board and cabling close-up). |
 | Test results (FPS, latency, run time) | Section 7; `runs/*/summary.json` and `tegrastats_summary.json` from `embedded_sg6/bench_rollcall.sh`. |
 | Sources consulted | Ultralytics NVIDIA Jetson guide (https://docs.ultralytics.com/guides/nvidia-jetson/); NVIDIA Jetson Orin Nano Developer Kit user guide; OpenCV Zoo YuNet and SFace models (https://github.com/opencv/opencv_zoo); NVIDIA Jetson Linux developer guide (tegrastats, nvpmodel); SG-5's algorithm comparison (`evaluation/compare.py`). |
 | Known issues and planned fixes | 1. One student (of 15) has no usable enrollment photo: needs one front-facing photo. 2. SG-3's SFace threshold (0.363) accepts about 8% of wrong-person pairs on CCTV faces; SG-4 only locks an identity after 3 agreeing results, and the threshold will be re-checked against the manual roll call. 3. Attendance accuracy is not yet measured against a manual roll call. 4. On the Jetson, SG-3 runs on the CPU while the GPU is idle 87% of the time; moving SFace to the GPU is the next speed-up. 5. The PyTorch CUDA 13 build does not officially list the Orin GPU; we checked its output against the CPU (identical boxes), and the JetPack 6 route in `setup_jetson.sh` stays as the fallback. |
@@ -169,9 +169,9 @@ Milliseconds per frame, by module (mean):
 
 - [x] Jetson facts: JetPack 7.2 / R39.2.1, 128 GB NVMe SSD, dev-kit fan.
 - [x] Power: stock dev-kit adapter; MAXN SUPER vs 25 W measured.
-- [ ] Case / mounting.
+- [x] Case / mounting: none, dev kit on the desk (photos).
 - [x] Jetson run: `bench_rollcall.sh` on the 3-minute segment (2.59 FPS, same attendance as the laptop).
 - [x] Jetson run: full 70-minute lecture, no failure.
 - [ ] Manual roll call for the test segment, to get precision / recall.
-- [ ] Stream drop test (unplug Ethernet for 10 s).
-- [ ] Confirm the SG-6 members, consent and deletion date; add setup photos.
+- [x] Stream drop test: not possible, no live stream access (recordings only).
+- [x] SG-6 members, consent, deletion date, setup photos.
