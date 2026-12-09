@@ -110,9 +110,9 @@ class LiveFrames:
             return self.n, time.time() - self.t0, self.frame
 
 
-def load_names():
+def load_names(gallery):
     """Pseudonymous student ID -> folder name, from SG-3's LOCAL lookup (never committed)."""
-    p = REPO / "module_sg3" / "gallery_class" / "student_lookup.private.json"
+    p = Path(gallery) / "student_lookup.private.json"
     return {k: v.get("source_label", k) for k, v in json.loads(p.read_text()).items()} if p.exists() else {}
 
 
@@ -168,6 +168,8 @@ def main():
     ap.add_argument("--weights", default=str(DEFAULT_WEIGHTS), help="SG-1 model: .pt, or a TensorRT .engine on the Jetson")
     ap.add_argument("--imgsz", type=int, default=1280)
     ap.add_argument("--device", default=None)
+    ap.add_argument("--gallery", default=str(REPO / "module_sg3" / "gallery_class"),
+                    help="SG-3 gallery folder (sface_gallery.npz + private name lookup)")
     ap.add_argument("--sg2-config", default=str(REPO / "module_sg2" / "config" / "cctv_v3.json"))
     ap.add_argument("--algo", choices=("A", "B"), default="A", help="SG-5: A = N-of-M (their pick), B = evidence")
     ap.add_argument("--sg5-hz", type=float, default=2.0,
@@ -187,10 +189,10 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     sg1 = SG1Detector(a.weights, imgsz=a.imgsz, device=a.device)
     sg2_cfg = sg2_quality.load_config(a.sg2_config)
-    rec = make_recognizer("sface", load_config())
+    rec = make_recognizer("sface", {**load_config(), "gallery_dir": str(Path(a.gallery).resolve())})
     rec.load()                                           # SG-3's enrolled gallery (local, git-ignored)
     sg3 = RecognitionService(rec)
-    roster, names = sorted(rec.gallery), load_names()
+    roster, names = sorted(rec.gallery), load_names(a.gallery)
     tracker = FaceTracker()
     decider = NofM(roster, T=0.8, N=20, window=60.0) if a.algo == "A" else \
         EvidenceAccum(roster, T_min=0.7, tau=20.0, on_thr=12.0, off_thr=6.0)   # SG-5's best settings

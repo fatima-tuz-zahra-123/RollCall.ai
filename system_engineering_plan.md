@@ -119,12 +119,12 @@ Targets were set before testing. "Laptop (CPU)" is the measured baseline on our 
 | End-to-end FPS | ≥ 2 FPS (SG-5 needs 2 observations/s) | **3.49 FPS** MAXN SUPER, 2.59 FPS in 25 W (laptop CPU: 2.96) | Yes |
 | End-to-end latency (frame to output) | ≤ 1 s | **279 ms mean, 334 ms p95** MAXN SUPER; 357 / 430 ms in 25 W (laptop CPU: 313 / 354 ms) | Yes |
 | Decision time (attendance marked) | ≤ 60 s after a student is first visible | **11.4 s** for each of the 5 students marked Present: the earliest SG-5's rule allows (20 confident sightings; this run fed SG-5 at 1.67 per second, now fixed to 2, which gives about 10 s) | Yes |
-| System-level accuracy: attendance precision / recall vs manual roll call (enrolled students) | precision ≥ 0.9, recall ≥ 0.8 | ⏳ needs the manual roll call for the test segment | ⏳ |
+| System-level accuracy: attendance precision / recall vs manual roll call (enrolled students) | precision ≥ 0.9, recall ≥ 0.8 | Full 70-min lecture, 14 enrolled: **precision 12/12 = 1.00, recall 12/13 = 0.92** (one present student missed; the one absent student was left Uncertain, not Present). Strict reading: one Present decision (a student who was in class for about 40 min) came from other people's faces, so 11/12 = 0.92. Ground truth: a group member's manual check of every decision against the video (verification sheet: enrollment photo next to the faces the system matched). | Yes |
 | Continuous run time without failure | ≥ 70 min (one full lecture) | **70 min** (full CR #29 lecture, 10,508 frames, 0 failures, 0 stream drops) | Yes |
 
 Jetson run (`embedded_sg6/bench_rollcall.sh`, 25 W mode): CR #29 recording, 35:00–38:00, every 5th frame (5 FPS input), 900 frames, 25,012 SG-1 detections, 125 confirmed tracks, 2 identity conflicts resolved, 14 enrolled students. It marked the **same 5 students Present** as the laptop run on the same segment. Outputs in `runs/jetson_cr29_3min_pt/` (kept local: they contain names). The same segment in MAXN SUPER (`runs/jetson_cr29_3min_maxn/`) gave the same 5 Present.
 
-Full lecture (25 W, every 10th frame = 2.5 FPS input, which the Jetson keeps up with in real time, as in live mode): 70 min, 10,508 frames, 3.04 FPS, 274 ms mean / 396 ms p95, 2,722 confirmed tracks, 67 identity conflicts resolved. Attendance: 12 Present, 1 Uncertain, 1 Absent of 14 enrolled; 1 class-list student not enrolled. Whether those decisions are right is the accuracy row above (verification in progress).
+Full lecture (25 W, every 10th frame = 2.5 FPS input, which the Jetson keeps up with in real time, as in live mode): 70 min, 10,508 frames, 3.04 FPS, 274 ms mean / 396 ms p95, 2,722 confirmed tracks, 67 identity conflicts resolved. Attendance: 12 Present, 1 Uncertain, 1 Absent of 14 enrolled; 1 class-list student not enrolled. Those decisions were checked by hand: see the accuracy row above. At the level of single matches it is weaker: about 56 of 72 matched faces on the verification sheet were the right person; most mistakes were people outside the enrolled set getting an enrolled name. SG-5's 20-sightings rule filters most of them out, which is why the attendance is still right.
 
 Milliseconds per frame, by module (mean):
 
@@ -172,6 +172,6 @@ Milliseconds per frame, by module (mean):
 - [x] Case / mounting: none, dev kit on the desk (photos).
 - [x] Jetson run: `bench_rollcall.sh` on the 3-minute segment (2.59 FPS, same attendance as the laptop).
 - [x] Jetson run: full 70-minute lecture, no failure.
-- [ ] Manual roll call for the test segment, to get precision / recall.
+- [x] Manual check of the full-lecture decisions: precision 1.00 (strict 0.92), recall 0.92.
 - [x] Stream drop test: not possible, no live stream access (recordings only).
 - [x] SG-6 members, consent, deletion date, setup photos.
