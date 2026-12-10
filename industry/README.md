@@ -68,3 +68,22 @@ streams, so a classroom costs nothing new. Video never leaves the campus network
 | E1 | How low can the sampling rate go before precision / recall drop? | CR #28 (tune) and CR #29 (test); needs the CR #28 roll call |
 | E2 | Rooms per machine at the chosen rate (CPU only, then GPU) | throughput benchmark, decode included |
 | E3 | Licence-clean detector on our CCTV frames vs the current YOLO | labelled frames from CR #28 / #29 |
+
+## Staff (faculty and lab engineers)
+
+Staff are recognised and named on screen ("Staff: name", blue) but never counted in attendance. Their photos come
+from the public SEECS faculty directory, downloaded with Dr Tauseef's approval for this SEECS deployment; they are
+kept only on team machines and the Jetson (git-ignored), and anyone can ask to be removed. 142 of 162 people passed
+the same enrollment gates as students (20 photos too blurry, dark or small: they need a better photo).
+
+Measured: loading all 142 staff made the system lock a student's face onto a staff member who was not in the room,
+and a student lost confident sightings. Loading only the class's own staff (`--staff-names "Tauseef"`) gave the same
+student decisions as no staff at all. Rule: **load only the people expected in that room** (the same idea as the
+per-session student roster).
+
+## Running it (one classroom, one Jetson)
+
+    python industry/sg6_run.py --staff-names "Tauseef" --show                 # live stream from $ROLLCALL_STREAM
+    python industry/sg6_run.py --source lecture.mp4 --start 2100 --duration 180
+
+Each stage file has a self-check (`python industry/sg2_align.py <video>` etc.) comparing it with the course version.

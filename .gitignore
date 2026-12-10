@@ -24,3 +24,7 @@ module_sg3/private_runs/
 *.heic
 *.npz
 # Sanitized aggregate reports under module_sg3/results may be committed after review.
+# all SG-3 galleries (students, staff) are private biometric data
+module_sg3/gallery_*/
+# exported model files are rebuilt from the weights, not committed
+module_sg1/weights/*.onnx

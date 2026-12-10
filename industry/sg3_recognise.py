@@ -15,23 +15,34 @@ import torch.nn.functional as F
 REPO = Path(__file__).resolve().parents[1]
 MODEL = REPO / "module_sg3" / "models" / "face_recognition_sface_2021dec.onnx"
 GALLERY = REPO / "module_sg3" / "gallery_class"
+STAFF = REPO / "module_sg3" / "gallery_staff"      # faculty + lab engineers: named on screen, never in attendance
 THRESHOLD = 0.363                         # OpenCV Zoo's SFace cosine threshold (SG-3's choice)
 
 
 class Recogniser:
-    def __init__(self, gallery_dir=GALLERY, device=None):
+    def __init__(self, gallery_dir=GALLERY, staff_dir=STAFF, staff_keep=None, device=None):
+        """staff_keep: set of staff ids to load (the class's instructor and lab engineers); None = all.
+        Every extra identity is one more wrong answer a student's face can land on, so load only who is expected."""
         import onnx
         from onnx2torch import convert
         self.dev = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
         self.half = self.dev.type == "cuda"
         net = convert(onnx.load(str(MODEL))).eval().to(self.dev)
         self.net = net.half() if self.half else net
-        with np.load(Path(gallery_dir) / "sface_gallery.npz") as g:
-            ids = sorted(g.files)
-            emb = [g[s].astype(np.float32) for s in ids]
+        ids, emb = [], []
+        for folder, prefix in ((Path(gallery_dir), ""), (Path(staff_dir) if staff_dir else None, "staff:")):
+            if folder is None or not (folder / "sface_gallery.npz").exists():
+                continue
+            with np.load(folder / "sface_gallery.npz") as g:
+                for s in sorted(g.files):
+                    if prefix and staff_keep is not None and s not in staff_keep:
+                        continue
+                    ids.append(prefix + s)
+                    emb.append(g[s].astype(np.float32))
         for e in emb:
             assert e.ndim == 2 and e.shape[1] == 128 and np.allclose(np.linalg.norm(e, axis=1), 1, atol=1e-4)
-        self.students = ids
+        self.ids = ids                                                                 # students + "staff:..." ids
+        self.students = [i for i in ids if not i.startswith("staff:")]                 # the attendance roster
         self.owner = torch.tensor(np.concatenate([[i] * len(e) for i, e in enumerate(emb)]), device=self.dev)
         self.templates = torch.from_numpy(np.concatenate(emb)).to(self.dev)        # [T,128]
 
@@ -48,10 +59,10 @@ class Recogniser:
         if not len(aligned):
             return []
         sims = self.embed(aligned) @ self.templates.T                                  # [A,T]
-        per_student = torch.full((len(aligned), len(self.students)), -1.0, device=self.dev)
+        per_student = torch.full((len(aligned), len(self.ids)), -1.0, device=self.dev)
         per_student.scatter_reduce_(1, self.owner.expand(len(aligned), -1), sims, reduce="amax")
         score, best = per_student.max(1)
-        return [(self.students[i], float(s)) for i, s in zip(best.tolist(), score.clamp(-1, 1).tolist())]
+        return [(self.ids[i], float(s)) for i, s in zip(best.tolist(), score.clamp(-1, 1).tolist())]
 
 
 if __name__ == "__main__":
@@ -62,7 +73,7 @@ if __name__ == "__main__":
 
     rng = np.random.default_rng(0)
     faces = [cv2.GaussianBlur(rng.integers(0, 255, (112, 112, 3), dtype=np.uint8), (0, 0), 2) for _ in range(6)]
-    ours = Recogniser()
+    ours = Recogniser(staff_dir=None)
     ref = SFaceRecognizer({**load_config(), "gallery_dir": str(GALLERY)})
     ref.load()
     x = torch.from_numpy(np.stack(faces)).permute(0, 3, 1, 2).float().to(ours.dev)

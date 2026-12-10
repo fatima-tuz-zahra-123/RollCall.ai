@@ -27,11 +27,11 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from sg1_detect import FaceDetector  # noqa: E402
 from sg2_align import FaceAligner  # noqa: E402
-from sg3_recognise import GALLERY, Recogniser  # noqa: E402
+from sg3_recognise import GALLERY, STAFF, Recogniser  # noqa: E402
 from sg4_track import FaceTracker  # noqa: E402
 from sg5_decide import Attendance  # noqa: E402
 
-GREEN, YELLOW, GREY = (60, 200, 60), (0, 210, 255), (170, 170, 170)
+GREEN, YELLOW, GREY, BLUE = (60, 200, 60), (0, 210, 255), (170, 170, 170), (255, 160, 40)
 
 
 class FileFrames:
@@ -101,7 +101,7 @@ class LiveFrames:
 def write_attendance(out, att, names, t, roster):
     rows = sorted(({"name": names.get(s, s), "student_id": s, **d} for s, d in att.items()), key=lambda r: r["name"])
     rows += sorted(({"name": n, "student_id": s, "status": "Not enrolled (no usable photo)"}
-                    for s, n in names.items() if s not in roster), key=lambda r: r["name"])
+                    for s, n in names.items() if s not in roster and not s.startswith("staff:")), key=lambda r: r["name"])
     (out / "attendance.json").write_text(json.dumps({"session_time_s": round(t, 1), "students": rows}, indent=1))
     with open(out / "attendance.csv", "w", newline="") as f:
         w = csv.DictWriter(f, ["name", "student_id", "status", "first_seen", "last_seen", "decision_time", "confident_s"],
@@ -114,7 +114,9 @@ def draw(frame, tracks, names, present, enrolled, t, fps):
     th = max(1, round(max(frame.shape[:2]) / 900))
     for tr in tracks:
         x1, y1, x2, y2 = map(int, tr.box)
-        col, label = ((GREEN, names.get(tr.sid, tr.sid)) if tr.locked else
+        staff = tr.locked and tr.sid.startswith("staff:")
+        col, label = ((BLUE, "Staff: " + names.get(tr.sid, tr.sid)) if staff else
+                      (GREEN, names.get(tr.sid, tr.sid)) if tr.locked else
                       (GREY, "not enrolled") if tr.not_enrolled else (YELLOW, "checking"))
         cv2.rectangle(frame, (x1, y1), (x2, y2), col, th)
         cv2.putText(frame, label, (x1, max(12, y1 - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.4 * th, col, th, cv2.LINE_AA)
@@ -131,6 +133,9 @@ def main():
     ap.add_argument("--duration", type=float)
     ap.add_argument("--every", type=int, default=5, help="video file: every Nth frame (25 fps / 5 = 5 fps)")
     ap.add_argument("--gallery", default=str(GALLERY))
+    ap.add_argument("--staff", default=str(STAFF), help="staff gallery (named on screen, never in attendance); '' = none")
+    ap.add_argument("--staff-names", default="", help="comma-separated staff to load for this class (instructor, lab "
+                    "engineers); empty = no staff. Loading all 142 caused false staff matches on students")
     ap.add_argument("--out", default="runs/industry")
     ap.add_argument("--show", action="store_true")
     a = ap.parse_args()
@@ -140,17 +145,30 @@ def main():
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    sg1, sg2, sg3 = FaceDetector(device=dev), FaceAligner(device=dev), Recogniser(a.gallery, device=dev)
+    keep = None
+    lookup = Path(a.staff) / "student_lookup.private.json" if a.staff else None
+    if lookup and lookup.exists():
+        wanted = [w.strip().lower() for w in a.staff_names.split(",") if w.strip()]
+        staff_ids = {k: v.get("source_label", k) for k, v in json.loads(lookup.read_text()).items()}
+        keep = {k for k, n in staff_ids.items() if any(w in n.lower() for w in wanted)}
+        missing = [w for w in wanted if not any(w in n.lower() for n in staff_ids.values())]
+        if missing:
+            ap.error(f"--staff-names not found in the staff gallery: {missing}")
+    sg1, sg2, sg3 = FaceDetector(device=dev), FaceAligner(device=dev), Recogniser(a.gallery, a.staff or None, keep, device=dev)
     tracker, att = FaceTracker(), Attendance(sg3.students)
-    lookup = Path(a.gallery) / "student_lookup.private.json"
-    names = {k: v.get("source_label", k) for k, v in json.loads(lookup.read_text()).items()} if lookup.exists() else {}
+    names = {}
+    for folder, prefix in ((a.gallery, ""), (a.staff, "staff:")):
+        lookup = Path(folder) / "student_lookup.private.json" if folder else None
+        if lookup and lookup.exists():
+            names.update({prefix + k: v.get("source_label", k) for k, v in json.loads(lookup.read_text()).items()})
     live = not Path(str(a.source)).is_file()
     frames = LiveFrames(a.source) if live else FileFrames(a.source, a.every, a.start, a.duration)
-    print(f"RollCall industry: {len(sg3.students)} enrolled, {'live' if live else 'file'} input, device {dev}", flush=True)
+    print(f"RollCall industry: {len(sg3.students)} students, {len(sg3.ids) - len(sg3.students)} staff, {'live' if live else 'file'} input, device {dev}", flush=True)
 
     sync = torch.cuda.synchronize if dev.type == "cuda" else (lambda: None)
     ms = {k: [] for k in ("upload", "sg1", "sg4", "sg2", "sg3", "sg5", "total")}
     n, t, last_save, peak = 0, 0.0, 0.0, 0
+    staff_seen = {}                                     # staff id -> frames locked (for the summary)
     proc, wall0 = psutil.Process(), time.perf_counter()
     try:
         while (item := frames.read()) is not None:
@@ -175,6 +193,9 @@ def main():
             tracker.resolve_conflicts()
             c.append(time.perf_counter())
             att.update(t, [(tr.sid, tr.confidence()) for tr in visible if tr.locked])
+            for tr in visible:
+                if tr.locked and tr.sid.startswith("staff:"):
+                    staff_seen[tr.sid] = staff_seen.get(tr.sid, 0) + 1
             c.append(time.perf_counter())
             for k, d in zip(ms, np.diff(c).tolist() + [c[-1] - c[0]]):
                 ms[k].append(d * 1000)
@@ -203,7 +224,8 @@ def main():
                    "detections": tracker.stats["detections"], "tracks_confirmed": tracker.stats["confirmed_tracks"],
                    "stream_drops": frames.drops, "peak_rss_mb": round(peak / 2 ** 20),
                    "attendance": {s: sum(d["status"] == s for d in final.values()) for s in ("Present", "Uncertain", "Absent")},
-                   "enrolled": len(final)}
+                   "enrolled": len(final),
+                   "staff_seen": {names.get(k, k): v for k, v in sorted(staff_seen.items(), key=lambda kv: -kv[1])}}
         (out / "summary.json").write_text(json.dumps(summary, indent=1))
         print(json.dumps(summary, indent=1))
 
