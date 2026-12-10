@@ -1,0 +1,212 @@
+"""SG-6: RollCall.ai for one classroom on one Jetson, our own code end to end.
+
+Each frame is uploaded to the GPU once and stays there through SG-1 -> SG-2 -> SG-3; only boxes, landmarks and
+scores come back to the CPU for SG-4 (tracking + identity lock) and SG-5 (attendance).
+
+    python industry/sg6_run.py --source lecture.mp4 --start 2100 --duration 180      # recorded video
+    python industry/sg6_run.py                                                       # live: $ROLLCALL_STREAM
+    python industry/sg6_run.py --show                                                # + live view on the monitor
+
+Writes attendance.csv / attendance.json (every 30 s and at the end) and summary.json into --out.
+"""
+import argparse
+import csv
+import json
+import os
+import sys
+import threading
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+import psutil
+import torch
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from sg1_detect import FaceDetector  # noqa: E402
+from sg2_align import FaceAligner  # noqa: E402
+from sg3_recognise import GALLERY, Recogniser  # noqa: E402
+from sg4_track import FaceTracker  # noqa: E402
+from sg5_decide import Attendance  # noqa: E402
+
+GREEN, YELLOW, GREY = (60, 200, 60), (0, 210, 255), (170, 170, 170)
+
+
+class FileFrames:
+    """Recorded video: every Nth frame between start and start + duration; timestamp = frame / fps."""
+
+    def __init__(self, path, every, start, duration):
+        self.cap = cv2.VideoCapture(str(path))
+        if not self.cap.isOpened():
+            raise SystemExit(f"cannot open {path}")
+        self.fps = self.cap.get(cv2.CAP_PROP_FPS) or 25.0
+        self.i = int(round(start * self.fps))
+        self.cap.set(cv2.CAP_PROP_POS_FRAMES, self.i)
+        self.end = self.i + duration * self.fps if duration else None
+        self.every, self.drops = every, 0
+
+    def read(self):
+        while self.end is None or self.i < self.end:
+            if not self.cap.grab():
+                return None
+            i, self.i = self.i, self.i + 1
+            if i % self.every == 0:
+                ok, frame = self.cap.retrieve()
+                if ok:
+                    return i / self.fps, frame
+        return None
+
+
+class LiveFrames:
+    """Network camera: a thread keeps only the newest frame (a slow loop skips frames instead of falling behind)
+    and reconnects every 2 s if the stream drops. No frame for 30 s -> read() returns None and the run ends."""
+
+    def __init__(self, source):
+        self.source = int(source) if str(source).isdigit() else source
+        self.frame, self.n, self.drops, self.t0, self.stop = None, 0, 0, time.time(), False
+        self.cond = threading.Condition()
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        cap = None
+        while not self.stop:
+            if cap is None:
+                cap = cv2.VideoCapture(self.source)
+                if not cap.isOpened():
+                    cap = None
+                    time.sleep(2)
+                    continue
+            ok, frame = cap.read()
+            if not ok:
+                cap.release()
+                cap, self.drops = None, self.drops + 1
+                print(f"[stream] dropped, reconnecting (drop #{self.drops})", flush=True)
+                time.sleep(2)
+                continue
+            with self.cond:
+                self.frame, self.n = frame, self.n + 1
+                self.cond.notify()
+
+    def read(self, last=[0]):
+        with self.cond:
+            self.cond.wait_for(lambda: self.n != last[0], timeout=30)
+            if self.n == last[0]:
+                return None
+            last[0] = self.n
+            return time.time() - self.t0, self.frame
+
+
+def write_attendance(out, att, names, t, roster):
+    rows = sorted(({"name": names.get(s, s), "student_id": s, **d} for s, d in att.items()), key=lambda r: r["name"])
+    rows += sorted(({"name": n, "student_id": s, "status": "Not enrolled (no usable photo)"}
+                    for s, n in names.items() if s not in roster), key=lambda r: r["name"])
+    (out / "attendance.json").write_text(json.dumps({"session_time_s": round(t, 1), "students": rows}, indent=1))
+    with open(out / "attendance.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, ["name", "student_id", "status", "first_seen", "last_seen", "decision_time", "confident_s"],
+                           extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+
+
+def draw(frame, tracks, names, present, enrolled, t, fps):
+    th = max(1, round(max(frame.shape[:2]) / 900))
+    for tr in tracks:
+        x1, y1, x2, y2 = map(int, tr.box)
+        col, label = ((GREEN, names.get(tr.sid, tr.sid)) if tr.locked else
+                      (GREY, "not enrolled") if tr.not_enrolled else (YELLOW, "checking"))
+        cv2.rectangle(frame, (x1, y1), (x2, y2), col, th)
+        cv2.putText(frame, label, (x1, max(12, y1 - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.4 * th, col, th, cv2.LINE_AA)
+    cv2.rectangle(frame, (0, 0), (frame.shape[1], 34 * th), (20, 20, 20), -1)
+    cv2.putText(frame, f"present {present}/{enrolled}   {fps:4.1f} FPS   t={t:6.0f}s", (10, 24 * th),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.7 * th, (255, 255, 255), th, cv2.LINE_AA)
+    return frame
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--source", default=os.environ.get("ROLLCALL_STREAM"))
+    ap.add_argument("--start", type=float, default=0.0)
+    ap.add_argument("--duration", type=float)
+    ap.add_argument("--every", type=int, default=5, help="video file: every Nth frame (25 fps / 5 = 5 fps)")
+    ap.add_argument("--gallery", default=str(GALLERY))
+    ap.add_argument("--out", default="runs/industry")
+    ap.add_argument("--show", action="store_true")
+    a = ap.parse_args()
+    if not a.source:
+        ap.error("give --source or set ROLLCALL_STREAM")
+
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    sg1, sg2, sg3 = FaceDetector(device=dev), FaceAligner(device=dev), Recogniser(a.gallery, device=dev)
+    tracker, att = FaceTracker(), Attendance(sg3.students)
+    lookup = Path(a.gallery) / "student_lookup.private.json"
+    names = {k: v.get("source_label", k) for k, v in json.loads(lookup.read_text()).items()} if lookup.exists() else {}
+    live = not Path(str(a.source)).is_file()
+    frames = LiveFrames(a.source) if live else FileFrames(a.source, a.every, a.start, a.duration)
+    print(f"RollCall industry: {len(sg3.students)} enrolled, {'live' if live else 'file'} input, device {dev}", flush=True)
+
+    sync = torch.cuda.synchronize if dev.type == "cuda" else (lambda: None)
+    ms = {k: [] for k in ("upload", "sg1", "sg4", "sg2", "sg3", "sg5", "total")}
+    n, t, last_save, peak = 0, 0.0, 0.0, 0
+    proc, wall0 = psutil.Process(), time.perf_counter()
+    try:
+        while (item := frames.read()) is not None:
+            t, frame = item
+            c = [time.perf_counter()]
+            fg = torch.from_numpy(frame).to(dev)
+            sync(); c.append(time.perf_counter())
+            faces = sg1(fg)
+            sync(); c.append(time.perf_counter())
+            visible = tracker.step(faces)
+            due = tracker.due(visible)
+            c.append(time.perf_counter())
+            res, aligned = sg2(fg, [faces[tr.det_index] for tr in due])
+            sync(); c.append(time.perf_counter())
+            matches = iter(sg3(aligned))
+            for tr, r in zip(due, res):
+                if r["accept"]:
+                    tr.add_obs(*next(matches), tracker.f)
+                    tr.quality = r["quality"]
+                else:
+                    tr.add_obs(None, None, tracker.f)
+            tracker.resolve_conflicts()
+            c.append(time.perf_counter())
+            att.update(t, [(tr.sid, tr.confidence()) for tr in visible if tr.locked])
+            c.append(time.perf_counter())
+            for k, d in zip(ms, np.diff(c).tolist() + [c[-1] - c[0]]):
+                ms[k].append(d * 1000)
+            n += 1
+            peak = max(peak, proc.memory_info().rss)
+            fps = n / (time.perf_counter() - wall0)
+            present = sum(d["status"] == "Present" for d in att.d.values())
+            if t - last_save >= 30:
+                write_attendance(out, att.d, names, t, att.d)
+                last_save = t
+                print(f"t={t:7.1f}s  {fps:5.1f} FPS  present {present}/{len(att.d)}", flush=True)
+            if a.show:
+                cv2.imshow("RollCall.ai", draw(frame, visible, names, present, len(att.d), t, fps))
+                if cv2.waitKey(1) & 0xFF == ord("q"):
+                    break
+    except KeyboardInterrupt:
+        pass
+    finally:
+        frames.stop = True
+        final = att.final()
+        write_attendance(out, final, names, t, final)
+        wall = time.perf_counter() - wall0
+        stat = lambda v: {"mean": round(float(np.mean(v[1:] or v)), 2), "p95": round(float(np.percentile(v[1:] or v, 95)), 2)} if v else None
+        summary = {"source": "live" if live else Path(a.source).name, "frames": n, "every": a.every, "device": str(dev),
+                   "fps_end_to_end": round(n / wall, 2) if wall else None, "ms_per_frame": {k: stat(v) for k, v in ms.items()},
+                   "detections": tracker.stats["detections"], "tracks_confirmed": tracker.stats["confirmed_tracks"],
+                   "stream_drops": frames.drops, "peak_rss_mb": round(peak / 2 ** 20),
+                   "attendance": {s: sum(d["status"] == s for d in final.values()) for s in ("Present", "Uncertain", "Absent")},
+                   "enrolled": len(final)}
+        (out / "summary.json").write_text(json.dumps(summary, indent=1))
+        print(json.dumps(summary, indent=1))
+
+
+if __name__ == "__main__":
+    main()
