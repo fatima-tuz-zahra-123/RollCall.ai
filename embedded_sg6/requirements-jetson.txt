@@ -13,3 +13,4 @@ numpy
 opencv-python             # pulled in by ultralytics anyway
 onnx>=1.16
 onnxslim>=0.1.50          # used by ultralytics when exporting to ONNX/TensorRT
+onnx2torch                # runs SG-3's SFace ONNX on the GPU (integration/sface_gpu.py)

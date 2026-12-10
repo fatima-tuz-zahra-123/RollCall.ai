@@ -39,6 +39,7 @@ from module_sg5.algo_a import NofM  # noqa: E402
 from module_sg5.algo_b import EvidenceAccum  # noqa: E402
 from module_sg5.interface import Observation  # noqa: E402
 from sg1_adapter import DEFAULT_WEIGHTS  # noqa: E402
+import sface_gpu as sface_gpu_mod  # noqa: E402
 
 GREEN, YELLOW, RED, GREY = (60, 200, 60), (0, 210, 255), (60, 60, 230), (170, 170, 170)
 NO_PHOTO = "Not enrolled (no usable photo)"
@@ -168,6 +169,8 @@ def main():
     ap.add_argument("--weights", default=str(DEFAULT_WEIGHTS), help="SG-1 model: .pt, or a TensorRT .engine on the Jetson")
     ap.add_argument("--imgsz", type=int, default=1280)
     ap.add_argument("--device", default=None)
+    ap.add_argument("--sg3-device", choices=("auto", "gpu", "cpu"), default="auto",
+                    help="SFace embeddings: GPU batch (same model, needs onnx2torch) or SG-3's OpenCV CPU path")
     ap.add_argument("--gallery", default=str(REPO / "module_sg3" / "gallery_class"),
                     help="SG-3 gallery folder (sface_gallery.npz + private name lookup)")
     ap.add_argument("--sg2-config", default=str(REPO / "module_sg2" / "config" / "cctv_v3.json"))
@@ -192,6 +195,12 @@ def main():
     rec = make_recognizer("sface", {**load_config(), "gallery_dir": str(Path(a.gallery).resolve())})
     rec.load()                                           # SG-3's enrolled gallery (local, git-ignored)
     sg3 = RecognitionService(rec)
+    sface_gpu = None
+    if a.sg3_device != "cpu" and sface_gpu_mod.available():
+        sface_gpu = sface_gpu_mod.SFaceGPU()
+    elif a.sg3_device == "gpu":
+        ap.error("--sg3-device gpu needs torch with CUDA and onnx2torch")
+    print("SG-3 SFace on", "GPU (FP16 batch)" if sface_gpu else "CPU (OpenCV)")
     roster, names = sorted(rec.gallery), load_names(a.gallery)
     tracker = FaceTracker()
     decider = NofM(roster, T=0.8, N=20, window=60.0) if a.algo == "A" else \
@@ -221,15 +230,21 @@ def main():
             res = sg2_quality.process_frame(frame, [faces[tr.det_index] for tr in due], sg2_cfg, fid, t)  # SG-2
             sg2_calls += len(due)
             c3 = time.perf_counter()
-            for tr, r in zip(due, res["results"]):                                   # SG-3 on accepted faces
+            ok = [(tr, r) for tr, r in zip(due, res["results"]) if r["accept"]]
+            for tr, r in zip(due, res["results"]):
                 if not r["accept"]:
-                    tr.add_obs(None, None, tracker.f)
-                    continue
-                e = sg3.recognize_face({"frame_id": fid, "face_id": tr.tid, "aligned_face": r["face"],
-                                        "quality_pass": True})
-                sg3_calls += 1
-                tr.add_obs(e["best_match"], e["score"], tracker.f)                   # SG-4 identity evidence
+                    tr.add_obs(None, None, tracker.f)                                # SG-2 reject: no evidence
+            if sface_gpu:                                                            # SG-3: one GPU batch per frame,
+                embs = sface_gpu.embed([r["face"] for _, r in ok])                   # SG-3's own matching + threshold
+                matches = [rec.match_embedding(q) for q in embs]
+            else:
+                matches = [(e["best_match"], e["score"]) for e in (
+                    sg3.recognize_face({"frame_id": fid, "face_id": tr.tid, "aligned_face": r["face"], "quality_pass": True})
+                    for tr, r in ok)]
+            for (tr, r), (best, score) in zip(ok, matches):
+                tr.add_obs(best, score, tracker.f)                                   # SG-4 identity evidence
                 tr.quality = r["quality"]
+            sg3_calls += len(ok)
             tracker.resolve_conflicts()
             c4 = time.perf_counter()
             obs = [Observation(t, tr.tid, tr.sid if tr.locked else UNKNOWN, tr.confidence(),
@@ -283,7 +298,7 @@ def main():
         summary = {
             "source": "live stream" if live and "://" in str(a.source) else str(a.source),
             "start_s": a.start, "session_s": round(t - (t_start or 0), 1), "processed_frames": n,
-            "every": a.every, "sg1_weights": Path(a.weights).name, "imgsz": a.imgsz, "sg5_algo": a.algo,
+            "every": a.every, "sg1_weights": Path(a.weights).name, "sg3_device": "gpu" if sface_gpu else "cpu", "imgsz": a.imgsz, "sg5_algo": a.algo,
             "fps_end_to_end": round(n / wall, 2) if wall else None,
             "ms_per_frame": {k: stat(v) for k, v in ms.items()},
             "sg2_calls": sg2_calls, "sg3_calls": sg3_calls, "detections": tracker.stats["detections"],
