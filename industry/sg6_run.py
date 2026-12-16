@@ -31,6 +31,19 @@ from sg3_recognise import GALLERY, STAFF, Recogniser  # noqa: E402
 from sg4_track import FaceTracker  # noqa: E402
 from sg5_decide import Attendance  # noqa: E402
 
+BIN_S = 10                                  # timeline resolution for the end-of-class report
+
+
+def face_crop(frame, box, size=160):
+    """Square crop around a track box (+40% margin) for the report; only ever called for recognised people."""
+    x1, y1, x2, y2 = box
+    side = max(x2 - x1, y2 - y1) * 1.4
+    cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+    a, b = int(max(0, cx - side / 2)), int(max(0, cy - side / 2))
+    crop = frame[b:int(cy + side / 2), a:int(cx + side / 2)]
+    return cv2.imencode(".jpg", cv2.resize(crop, (size, size)), [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes()
+
+
 GREEN, YELLOW, GREY, BLUE = (60, 200, 60), (0, 210, 255), (170, 170, 170), (255, 160, 40)
 
 
@@ -169,6 +182,7 @@ def main():
     ms = {k: [] for k in ("upload", "sg1", "sg4", "sg2", "sg3", "sg5", "total")}
     n, t, last_save, peak = 0, 0.0, 0.0, 0
     staff_seen = {}                                     # staff id -> frames locked (for the summary)
+    evidence, seen_bins, t0 = {}, {}, None              # best captured face per person; 10-s slots they were seen in
     proc, wall0 = psutil.Process(), time.perf_counter()
     try:
         while (item := frames.read()) is not None:
@@ -183,17 +197,23 @@ def main():
             c.append(time.perf_counter())
             res, aligned = sg2(fg, [faces[tr.det_index] for tr in due])
             sync(); c.append(time.perf_counter())
+            t0 = t if t0 is None else t0
             matches = iter(sg3(aligned))
             for tr, r in zip(due, res):
                 if r["accept"]:
-                    tr.add_obs(*next(matches), tracker.f)
+                    best, score = next(matches)
+                    tr.add_obs(best, score, tracker.f)
                     tr.quality = r["quality"]
+                    if tr.locked and best == tr.sid and score > evidence.get(best, (-1.0,))[0]:
+                        evidence[best] = (score, t, face_crop(frame, tr.box))   # evidence for the report
                 else:
                     tr.add_obs(None, None, tracker.f)
             tracker.resolve_conflicts()
             c.append(time.perf_counter())
             att.update(t, [(tr.sid, tr.confidence()) for tr in visible if tr.locked])
             for tr in visible:
+                if tr.locked:
+                    seen_bins.setdefault(tr.sid, set()).add(int((t - t0) // BIN_S))
                 if tr.locked and tr.sid.startswith("staff:"):
                     staff_seen[tr.sid] = staff_seen.get(tr.sid, 0) + 1
             c.append(time.perf_counter())
@@ -217,6 +237,14 @@ def main():
         frames.stop = True
         final = att.final()
         write_attendance(out, final, names, t, final)
+        (out / "evidence").mkdir(exist_ok=True)
+        ev = {}
+        for sid, (score, te, jpg) in evidence.items():
+            fname = sid.replace(":", "_") + ".jpg"
+            (out / "evidence" / fname).write_bytes(jpg)
+            ev[sid] = {"file": fname, "score": round(score, 3), "t": round(te, 1)}
+        (out / "timeline.json").write_text(json.dumps({"bin_s": BIN_S, "start": t0, "end": t, "evidence": ev,
+                                                       "seen": {k: sorted(v) for k, v in seen_bins.items()}}))
         wall = time.perf_counter() - wall0
         stat = lambda v: {"mean": round(float(np.mean(v[1:] or v)), 2), "p95": round(float(np.percentile(v[1:] or v, 95)), 2)} if v else None
         summary = {"source": "live" if live else Path(a.source).name, "frames": n, "every": a.every, "device": str(dev),
