@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RollCall.ai · Attendance</title>
+<style>
+:root {
+  --bg: oklch(15% 0.015 265); --panel: oklch(19.5% 0.018 265); --raised: oklch(23.5% 0.02 265);
+  --line: oklch(100% 0 0 / 0.08); --line-strong: oklch(100% 0 0 / 0.14);
+  --text: oklch(95% 0.01 265); --muted: oklch(70% 0.02 265); --faint: oklch(55% 0.02 265);
+  --green: oklch(74% 0.16 152); --amber: oklch(80% 0.14 78); --red: oklch(68% 0.18 25); --blue: oklch(72% 0.12 245);
+  --shadow: 0 10px 30px oklch(8% 0.05 265 / 0.55);
+  --r: 16px; --pad: 8px;                                    /* concentric: inner radius = r - pad */
+  --font: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); overflow-x: hidden; }
+body { min-height: 100svh; display: grid; grid-template-columns: 300px minmax(0, 1fr); }
+.num { font-variant-numeric: tabular-nums; }
+button, input { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 8px; }
+
+/* sidebar */
+aside { border-right: 1px solid var(--line); padding: 20px 16px; height: 100svh; position: sticky; top: 0; overflow-y: auto; }
+.brand { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; }
+.logo { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; font-weight: 800;
+  background: linear-gradient(in oklch 135deg, var(--green), var(--blue)); color: oklch(15% 0.02 265); }
+.brand b { font-size: 17px; letter-spacing: -0.01em; } .brand small { display: block; color: var(--muted); font-size: 12px; }
+.day { color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; margin: 18px 6px 8px; }
+.sess { width: 100%; text-align: left; background: transparent; border: 1px solid transparent; border-radius: 12px;
+  padding: 12px; min-height: 44px; cursor: pointer; display: block; transition: background .15s, border-color .15s; }
+.sess:hover { background: var(--panel); } .sess[aria-current="true"] { background: var(--raised); border-color: var(--line-strong); }
+.sess .t { font-weight: 600; font-size: 14px; } .sess .m { color: var(--muted); font-size: 12px; margin: 2px 0 8px; }
+.mini { height: 4px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.mini i { display: block; height: 100%; background: var(--green); border-radius: 4px; }
+.live { display: inline-flex; align-items: center; gap: 6px; color: var(--red); font-size: 11px; font-weight: 700; letter-spacing: .06em; }
+.live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: pulse 1.4s infinite; }
+
+/* main */
+main { padding: 26px clamp(16px, 3vw, 36px) 40px; min-width: 0; }
+.head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+h1 { margin: 0; font-size: clamp(20px, 2.4vw, 28px); letter-spacing: -0.02em; }
+.sub { color: var(--muted); font-size: 13px; margin-top: 4px; }
+.btn { background: var(--raised); border: 1px solid var(--line-strong); border-radius: 10px; padding: 0 14px; min-height: 40px; cursor: pointer; }
+.btn:hover { background: oklch(27% 0.02 265); }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.kpi { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 16px 18px; box-shadow: var(--shadow); }
+.kpi b { display: block; font-size: 34px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; }
+.kpi span { color: var(--muted); font-size: 13px; }
+.pop { animation: pop .5s cubic-bezier(.2, .9, .3, 1.4) both; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 16px 18px; box-shadow: var(--shadow); margin-bottom: 14px; }
+.card h2 { font-size: 14px; margin: 0 0 10px; color: var(--muted); font-weight: 600; }
+.chart svg { width: 100%; height: 120px; display: block; }
+.toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 4px 0 12px; }
+.seg { display: inline-flex; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 4px; }
+.seg button { border: 0; background: transparent; border-radius: 8px; padding: 0 12px; min-height: 36px; cursor: pointer; color: var(--muted); }
+.seg button[aria-pressed="true"] { background: var(--raised); color: var(--text); }
+.search { flex: 1; min-width: 180px; position: relative; }
+.search input { width: 100%; min-height: 44px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 0 40px 0 14px; }
+.search button { position: absolute; right: 6px; top: 6px; width: 32px; height: 32px; border: 0; border-radius: 8px; background: transparent;
+  cursor: pointer; color: var(--muted); transition: opacity .2s, filter .2s; }
+.search button[hidden] { display: block; opacity: 0; filter: blur(4px); pointer-events: none; }
+
+/* roster */
+.roster { display: grid; gap: 10px; container-type: inline-size; }
+.row { display: grid; grid-template-columns: auto minmax(140px, 1.1fr) minmax(200px, 2fr) auto; gap: 16px; align-items: center;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: var(--pad) 16px var(--pad) var(--pad);
+  cursor: pointer; text-align: left; width: 100%; animation: rise .35s ease both; animation-delay: calc(var(--i) * 30ms); }
+.row:hover { border-color: var(--line-strong); background: oklch(21% 0.019 265); }
+.faces { display: flex; gap: 6px; }
+.face { width: 64px; height: 64px; border-radius: calc(var(--r) - var(--pad)); object-fit: cover; background: var(--raised);
+  display: grid; place-items: center; color: var(--faint); font-size: 10px; text-align: center; border: 1px solid var(--line); }
+.who b { display: block; font-size: 15px; margin-bottom: 4px; }
+.pill { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 10px; border-radius: 999px; }
+.P { color: var(--green); background: oklch(74% 0.16 152 / 0.14); } .U { color: var(--amber); background: oklch(80% 0.14 78 / 0.14); }
+.A { color: var(--red); background: oklch(68% 0.18 25 / 0.14); }
+.chip { font-size: 11px; color: var(--amber); border: 1px solid oklch(80% 0.14 78 / 0.35); border-radius: 999px; padding: 1px 8px; margin-left: 6px; }
+.bar { position: relative; height: 14px; border-radius: 7px; background: oklch(100% 0 0 / 0.05); overflow: hidden; }
+.bar i { position: absolute; top: 0; bottom: 0; border-radius: 2px; }
+.bar .mark { width: 2px; background: var(--text); border-radius: 0; }
+.barlab { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; margin-top: 6px; }
+.times { display: grid; grid-template-columns: repeat(3, 64px); text-align: center; font-size: 14px; }
+.times small { display: block; color: var(--faint); font-size: 10px; }
+.staff { display: flex; gap: 14px; flex-wrap: wrap; } .staff div { display: flex; gap: 10px; align-items: center; }
+.empty { color: var(--muted); padding: 40px; text-align: center; }
+.skel { background: linear-gradient(in oklch 90deg, var(--panel) 0%, var(--raised) 50%, var(--panel) 100%);
+  background-size: 200% 100%; animation: shimmer 1.2s linear infinite; border-radius: var(--r); }
+.foot { color: var(--faint); font-size: 12px; line-height: 1.6; margin-top: 18px; max-width: 900px; }
+
+/* student drawer */
+dialog { border: 1px solid var(--line-strong); border-radius: 20px; background: var(--panel); color: var(--text); padding: 0;
+  width: min(560px, 94vw); box-shadow: var(--shadow); }
+dialog::backdrop { background: oklch(5% 0.02 265 / 0.6); backdrop-filter: blur(3px); }
+.dh { display: flex; gap: 14px; align-items: center; padding: 18px; border-bottom: 1px solid var(--line); }
+.dh .face { width: 72px; height: 72px; border-radius: 12px; }
+.db { padding: 14px 18px 18px; max-height: 60svh; overflow-y: auto; }
+.hist { display: grid; grid-template-columns: 110px 1fr auto; gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.close { margin-left: auto; }
+
+@container (max-width: 900px) {                        /* narrow roster: faces | name | times, timeline underneath */
+  .row { grid-template-columns: auto 1fr auto; } .row .tl { grid-column: 1 / -1; grid-row: 2; padding: 0 8px 6px; }
+}
+@container (max-width: 560px) { .row { grid-template-columns: auto 1fr; } .row .times { grid-column: 1 / -1; } }
+@keyframes pop { from { transform: scale(.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@keyframes rise { from { transform: translateY(6px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes shimmer { to { background-position: -200% 0; } }
+@keyframes pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
+@media (max-width: 860px) {
+  body { grid-template-columns: 1fr; } aside { height: auto; position: static; border-right: 0; border-bottom: 1px solid var(--line); }
+}
+@media print {
+  :root { --bg: #fff; --panel: #fff; --raised: #f3f4f6; --text: #111; --muted: #444; --faint: #666; --line: #ddd; --line-strong: #ccc; --shadow: none; }
+  body { grid-template-columns: 1fr; } aside, .toolbar, .btn { display: none; } .row { break-inside: avoid; animation: none; }
+}
+</style>
+</head>
+<body>
+<aside>
+  <div class="brand"><div class="logo">R</div><div><b>RollCall.ai</b><small>Attendance from the classroom camera</small></div></div>
+  <nav id="sessions" aria-label="Class sessions"><div class="skel" style="height:64px;margin:8px 0"></div><div class="skel" style="height:64px"></div></nav>
+</aside>
+<main id="main"><div class="skel" style="height:42px;width:40%;margin-bottom:20px"></div><div class="skel" style="height:110px;margin-bottom:14px"></div><div class="skel" style="height:420px"></div></main>
+<dialog id="drawer"></dialog>
+
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const CLS = {Present: "P", Uncertain: "U", Absent: "A"};
+const COL = {Present: "var(--green)", Uncertain: "var(--amber)", Absent: "var(--red)"};
+let sessions = [], current = null, filter = "All", query = "", timer = null;
+
+const prettyDate = d => new Date(d + "T00:00").toLocaleDateString(undefined, {weekday: "short", day: "numeric", month: "short", year: "numeric"});
+function clock(sec, start) {                       // seconds since the session start -> HH:MM (or mm:ss without a start clock)
+  if (sec == null) return "–";
+  if (!start) return `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
+  const [h, m] = start.split(":").map(Number), t = h * 60 + m + Math.floor(sec / 60);
+  return `${String(Math.floor(t / 60) % 24).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
+}
+const dur = s => { const t = Math.round(s); return t >= 600 ? `${Math.round(t / 60)} min` : `${Math.floor(t / 60)} min ${String(t % 60).padStart(2, "0")} s`; };
+const api = p => fetch(p, {cache: "no-store"}).then(r => r.ok ? r.json() : Promise.reject(r.status));
+
+function countUp(el, to, suffix = "") {            // number pop-in
+  const t0 = performance.now(), from = 0;
+  el.classList.add("pop");
+  const step = now => { const k = Math.min(1, (now - t0) / 600); el.textContent = Math.round(from + (to - from) * (1 - (1 - k) ** 3)) + suffix;
+    if (k < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
+
+async function loadSessions() {
+  sessions = await api("/api/sessions");
+  const nav = $("#sessions");
+  if (!sessions.length) { nav.innerHTML = `<div class="empty">No sessions yet. Run industry/sg6_run.py to record one.</div>`; return; }
+  let html = "", last = "";
+  for (const s of sessions) {
+    if (s.date !== last) { html += `<div class="day">${esc(prettyDate(s.date))}</div>`; last = s.date; }
+    const pct = s.enrolled ? 100 * s.counts.Present / s.enrolled : 0;
+    html += `<button class="sess" data-id="${esc(s.id)}" aria-current="${current === s.id}">
+      <div class="t">${esc(s.title)} ${s.live ? '<span class="live">LIVE</span>' : ""}</div>
+      <div class="m num">${esc([s.room, s.clock, s.minutes != null ? dur(s.minutes * 60) : ""].filter(Boolean).join(" · "))}</div>
+      <div class="mini"><i style="width:${pct}%"></i></div>
+      <div class="m num" style="margin:6px 0 0">${s.counts.Present}/${s.enrolled} present</div></button>`;
+  }
+  nav.innerHTML = html;
+  nav.querySelectorAll(".sess").forEach(b => b.onclick = () => openSession(b.dataset.id));
+  if (!current) openSession(sessions[0].id);
+}
+
+async function openSession(id, quiet = false) {
+  current = id;
+  document.querySelectorAll(".sess").forEach(b => b.setAttribute("aria-current", b.dataset.id === id));
+  if (!quiet) $("#main").innerHTML = `<div class="skel" style="height:42px;width:40%;margin-bottom:20px"></div><div class="skel" style="height:110px;margin-bottom:14px"></div><div class="skel" style="height:420px"></div>`;
+  const s = await api("/api/session/" + id);
+  render(s, quiet);
+  clearTimeout(timer);
+  if (s.live) timer = setTimeout(() => openSession(id, true), 5000);   // live class: refresh every 5 s
+}
+
+function chart(s) {
+  const n = s.in_view.length; if (n < 2) return "";
+  const W = 1000, H = 120, max = Math.max(s.enrolled, 1);
+  const pts = s.in_view.map((v, i) => `${(i / (n - 1) * W).toFixed(1)},${(H - 8 - v / max * (H - 24)).toFixed(1)}`);
+  const ticks = [0, .25, .5, .75, 1].map(f => `<text x="${f * W}" y="${H}" fill="var(--faint)" font-size="11"
+    text-anchor="${f === 0 ? "start" : f === 1 ? "end" : "middle"}">${clock(f * s.seconds, s.clock)}</text>`).join("");
+  return `<div class="card chart"><h2>Enrolled students in view over the class</h2>
+    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Students in view over time">
+      <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--green)" stop-opacity=".45"/>
+      <stop offset="1" stop-color="var(--green)" stop-opacity="0"/></linearGradient></defs>
+      <polygon points="0,${H - 8} ${pts.join(" ")} ${W},${H - 8}" fill="url(#g)"/>
+      <polyline points="${pts.join(" ")}" fill="none" stroke="var(--green)" stroke-width="2" vector-effect="non-scaling-stroke"/>
+      ${ticks}</svg></div>`;
+}
+
+function row(s, st, i) {
+  const n = Math.max(s.n_bins, 1), col = COL[st.status];
+  const segs = st.bins.map(b => `<i style="left:${b / n * 100}%;width:${Math.max(100 / n, .6)}%;background:${col}"></i>`).join("");
+  const mark = st.decided != null && s.seconds ? `<i class="mark" style="left:${st.decided / s.seconds * 100}%" title="marked present"></i>` : "";
+  const img = (f, alt) => f ? `<img class="face" src="/img/ev/${encodeURI(s.id)}/${encodeURIComponent(f)}" alt="${alt}" loading="lazy">` : `<div class="face">${alt === "captured face" ? "not seen" : "–"}</div>`;
+  return `<button class="row" style="--i:${i}" data-sid="${esc(st.sid)}">
+    <div class="faces">${img(st.enrolled_img, "enrollment photo")}${img(st.evidence, "captured face")}</div>
+    <div class="who"><b>${esc(st.name)}</b><span class="pill ${CLS[st.status]}">${st.status}</span>${st.late ? '<span class="chip">first seen late</span>' : ""}</div>
+    <div class="tl"><div class="bar">${segs}${mark}</div>
+      <div class="barlab num"><span>seen ${dur(st.seen_s)} of ${dur(s.seconds)}</span><span>${s.seconds ? Math.round(100 * st.seen_s / s.seconds) : 0}%</span></div></div>
+    <div class="times num"><div>${clock(st.first, s.clock)}<small>first seen</small></div><div>${clock(st.last, s.clock)}<small>last seen</small></div>
+      <div>${clock(st.decided, s.clock)}<small>marked</small></div></div></button>`;
+}
+
+function render(s, quiet) {
+  const shown = s.students.filter(st => (filter === "All" || st.status === filter) && st.name.toLowerCase().includes(query.toLowerCase()))
+    .sort((a, b) => ("PUA".indexOf(CLS[a.status]) - "PUA".indexOf(CLS[b.status])) || a.name.localeCompare(b.name));
+  const rate = s.enrolled ? Math.round(100 * s.counts.Present / s.enrolled) : 0;
+  const end = clock(s.seconds, s.clock);
+  $("#main").innerHTML = `
+    <div class="head"><div><h1>${esc(s.title)} ${s.live ? '<span class="live">LIVE</span>' : ""}</h1>
+      <div class="sub num">${esc([prettyDate(s.date), s.room, s.clock ? `${s.clock}–${end}` : "", dur(s.seconds)].filter(Boolean).join(" · "))}</div></div>
+      <button class="btn" onclick="print()">Print / save PDF</button></div>
+    <div class="kpis">
+      <div class="kpi"><b class="num" id="k1" style="color:var(--green)">0</b><span>Present</span></div>
+      <div class="kpi"><b class="num" id="k2" style="color:var(--amber)">0</b><span>Uncertain · please review</span></div>
+      <div class="kpi"><b class="num" id="k3" style="color:var(--red)">0</b><span>Absent</span></div>
+      <div class="kpi"><b class="num" id="k4">0%</b><span>Attendance (${s.counts.Present} of ${s.enrolled})</span></div></div>
+    ${chart(s)}
+    <div class="toolbar"><div class="seg" role="group" aria-label="Filter">${["All", "Present", "Uncertain", "Absent"].map(f =>
+      `<button aria-pressed="${f === filter}" data-f="${f}">${f}</button>`).join("")}</div>
+      <div class="search"><input id="q" placeholder="Search a student" value="${esc(query)}" aria-label="Search a student">
+      <button id="qx" aria-label="Clear search" ${query ? "" : "hidden"}>✕</button></div></div>
+    <div class="roster">${shown.map((st, i) => row(s, st, i)).join("") || '<div class="empty">No students match.</div>'}</div>
+    ${s.staff.length ? `<div class="card" style="margin-top:14px"><h2>Staff recognised</h2><div class="staff">${s.staff.map(t =>
+      `<div><img class="face" src="/img/ev/${encodeURI(s.id)}/${encodeURIComponent(t.evidence)}" alt=""><div><b>${esc(t.name)}</b><div class="sub">seen ${dur(t.seen_s)}</div></div></div>`).join("")}</div></div>` : ""}
+    <div class="foot">Present = at least 20 confident sightings within 60 seconds. The bar shows the 10-second slots in which the student's
+      identity was locked on a tracked face; the white line is when they were marked. "Captured" is the highest-confidence face of that
+      student in this session. Uncertain = some evidence but not enough, so the instructor decides. No video is stored; faces shown here
+      are biometric data, for the instructor only.</div>`;
+  const set = (id, v, suf) => quiet ? ($(id).textContent = v + (suf || "")) : countUp($(id), v, suf);
+  set("#k1", s.counts.Present); set("#k2", s.counts.Uncertain); set("#k3", s.counts.Absent); set("#k4", rate, "%");
+  document.querySelectorAll(".seg button").forEach(b => b.onclick = () => { filter = b.dataset.f; render(s, true); });
+  const q = $("#q"), qx = $("#qx");
+  q.oninput = () => { query = q.value; const pos = q.selectionStart; render(s, true); const n = $("#q"); n.focus(); n.setSelectionRange(pos, pos); };
+  qx.onclick = () => { query = ""; render(s, true); $("#q").focus(); };
+  document.querySelectorAll(".row").forEach(r => r.onclick = () => openStudent(s, r.dataset.sid));
+}
+
+async function openStudent(s, sid) {
+  const st = s.students.find(x => x.sid === sid), d = $("#drawer");
+  const photo = st.enrolled_img ? `<img class="face" src="/img/ev/${encodeURI(s.id)}/${encodeURIComponent(st.enrolled_img)}" alt="">` : `<div class="face">–</div>`;
+  d.innerHTML = `<div class="dh">${photo}<div><b style="font-size:18px">${esc(st.name)}</b><div class="sub" id="dsum">Loading history…</div></div>
+    <button class="btn close" onclick="drawer.close()" aria-label="Close">Close</button></div><div class="db" id="dbody"><div class="skel" style="height:120px"></div></div>`;
+  d.showModal();
+  const hist = await api("/api/student/" + encodeURIComponent(sid));
+  const present = hist.filter(h => h.status === "Present").length;
+  $("#dsum").textContent = `Present in ${present} of ${hist.length} sessions (${hist.length ? Math.round(100 * present / hist.length) : 0}%)`;
+  $("#dbody").innerHTML = hist.map(h => `<div class="hist num"><div>${esc(prettyDate(h.date))}<div class="sub">${esc(h.room)} ${esc(h.clock)}</div></div>
+    <div class="bar"><i style="left:0;width:${h.seconds ? 100 * h.seen_s / h.seconds : 0}%;background:${COL[h.status]}"></i></div>
+    <span class="pill ${CLS[h.status]}">${h.status}</span></div>`).join("") || '<div class="empty">No sessions.</div>';
+}
+
+loadSessions().catch(e => $("#main").innerHTML = `<div class="empty">Could not load sessions (${esc(e)}).</div>`);
+setInterval(() => loadSessions().catch(() => {}), 30000);       // new sessions / live flags
+</script>
+</body>
+</html>

@@ -44,6 +44,18 @@ def face_crop(frame, box, size=160):
     return cv2.imencode(".jpg", cv2.resize(crop, (size, size)), [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes()
 
 
+def save_evidence(out, evidence, seen_bins, t0, t, live, names):
+    """timeline.json + evidence/*.jpg; called every 30 s (the dashboard reads them live) and at the end."""
+    (out / "evidence").mkdir(exist_ok=True)
+    ev = {}
+    for sid, (score, te, jpg) in evidence.items():
+        fname = sid.replace(":", "_") + ".jpg"
+        (out / "evidence" / fname).write_bytes(jpg)
+        ev[sid] = {"file": fname, "score": round(score, 3), "t": round(te, 1), "name": names.get(sid, sid)}
+    (out / "timeline.json").write_text(json.dumps({"bin_s": BIN_S, "start": t0, "end": t, "live": live, "evidence": ev,
+                                                   "seen": {k: sorted(v) for k, v in seen_bins.items()}}))
+
+
 GREEN, YELLOW, GREY, BLUE = (60, 200, 60), (0, 210, 255), (170, 170, 170), (255, 160, 40)
 
 
@@ -151,12 +163,24 @@ def main():
                     "engineers); empty = no staff. Loading all 142 caused false staff matches on students")
     ap.add_argument("--out", default="runs/industry")
     ap.add_argument("--show", action="store_true")
+    ap.add_argument("--title", default="Class", help="course name for the dashboard, e.g. 'CS-477 Computer Vision'")
+    ap.add_argument("--room", default="")
+    ap.add_argument("--date", default="", help="session date YYYY-MM-DD (default today; give it for recordings)")
+    ap.add_argument("--clock", default="", help="wall-clock start HH:MM (default now; give it for recordings)")
     a = ap.parse_args()
     if not a.source:
         ap.error("give --source or set ROLLCALL_STREAM")
 
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
+    now = time.localtime()
+    (out / "evidence").mkdir(exist_ok=True)
+    from sg6_report import enrollment_faces                  # each session folder carries its own enrollment photos
+    for sid, jpg in enrollment_faces(a.gallery).items():
+        (out / "evidence" / f"enroll_{sid}.jpg").write_bytes(jpg)
+    (out / "session.json").write_text(json.dumps({"title": a.title, "room": a.room,
+                                                  "date": a.date or time.strftime("%Y-%m-%d", now),
+                                                  "clock": a.clock or time.strftime("%H:%M", now)}))
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     keep = None
     lookup = Path(a.staff) / "student_lookup.private.json" if a.staff else None
@@ -225,6 +249,7 @@ def main():
             present = sum(d["status"] == "Present" for d in att.d.values())
             if t - last_save >= 30:
                 write_attendance(out, att.d, names, t, att.d)
+                save_evidence(out, evidence, seen_bins, t0, t, live=True, names=names)
                 last_save = t
                 print(f"t={t:7.1f}s  {fps:5.1f} FPS  present {present}/{len(att.d)}", flush=True)
             if a.show:
@@ -237,14 +262,7 @@ def main():
         frames.stop = True
         final = att.final()
         write_attendance(out, final, names, t, final)
-        (out / "evidence").mkdir(exist_ok=True)
-        ev = {}
-        for sid, (score, te, jpg) in evidence.items():
-            fname = sid.replace(":", "_") + ".jpg"
-            (out / "evidence" / fname).write_bytes(jpg)
-            ev[sid] = {"file": fname, "score": round(score, 3), "t": round(te, 1)}
-        (out / "timeline.json").write_text(json.dumps({"bin_s": BIN_S, "start": t0, "end": t, "evidence": ev,
-                                                       "seen": {k: sorted(v) for k, v in seen_bins.items()}}))
+        save_evidence(out, evidence, seen_bins, t0, t, live=False, names=names)
         wall = time.perf_counter() - wall0
         stat = lambda v: {"mean": round(float(np.mean(v[1:] or v)), 2), "p95": round(float(np.percentile(v[1:] or v, 95)), 2)} if v else None
         summary = {"source": "live" if live else Path(a.source).name, "frames": n, "every": a.every, "device": str(dev),
