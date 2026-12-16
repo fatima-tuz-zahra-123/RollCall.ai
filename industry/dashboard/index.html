@@ -2,262 +2,544 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>RollCall.ai · Attendance</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="RollCall.ai: classroom attendance from the camera, with evidence, for NUST SEECS.">
+<meta name="theme-color" content="#16355f">
+<link rel="icon" href="/assets/nust-emblem.png">
+<title>RollCall.ai · NUST SEECS Attendance</title>
 <style>
 :root {
-  --bg: oklch(15% 0.015 265); --panel: oklch(19.5% 0.018 265); --raised: oklch(23.5% 0.02 265);
-  --line: oklch(100% 0 0 / 0.08); --line-strong: oklch(100% 0 0 / 0.14);
-  --text: oklch(95% 0.01 265); --muted: oklch(70% 0.02 265); --faint: oklch(55% 0.02 265);
-  --green: oklch(74% 0.16 152); --amber: oklch(80% 0.14 78); --red: oklch(68% 0.18 25); --blue: oklch(72% 0.12 245);
-  --shadow: 0 10px 30px oklch(8% 0.05 265 / 0.55);
-  --r: 16px; --pad: 8px;                                    /* concentric: inner radius = r - pad */
-  --font: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  /* one hue (258) for every neutral and the accent; status colours only where they carry meaning */
+  --h: 258;
+  --bg: oklch(97.6% 0.006 var(--h)); --surface: oklch(100% 0 0); --sunk: oklch(96% 0.01 var(--h));
+  --line: oklch(30% 0.04 var(--h) / 0.11); --line-2: oklch(30% 0.04 var(--h) / 0.18);
+  --text: oklch(24% 0.035 var(--h)); --muted: oklch(47% 0.03 var(--h)); --faint: oklch(60% 0.025 var(--h));
+  --blue-950: oklch(24% 0.07 var(--h)); --blue-900: oklch(30% 0.09 var(--h)); --blue: oklch(48% 0.16 var(--h));
+  --blue-soft: oklch(94.5% 0.03 var(--h)); --blue-line: oklch(48% 0.16 var(--h) / 0.25);
+  --green: oklch(55% 0.13 152); --green-soft: oklch(95% 0.04 152);
+  --amber: oklch(55% 0.12 70); --amber-soft: oklch(96% 0.05 85);
+  --red: oklch(55% 0.18 27); --red-soft: oklch(95.5% 0.03 27);
+  --shadow: 0 1px 2px oklch(30% 0.06 var(--h) / 0.06), 0 8px 24px oklch(30% 0.08 var(--h) / 0.07);
+  --r: 14px; --pad: 6px;
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  --top: 64px;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); overflow-x: hidden; }
-body { min-height: 100svh; display: grid; grid-template-columns: 300px minmax(0, 1fr); }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 var(--font); overflow-x: clip; }
 .num { font-variant-numeric: tabular-nums; }
-button, input { font: inherit; color: inherit; }
+button, input, select { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 8px; }
+h1, h2, h3 { letter-spacing: -0.015em; margin: 0; }
+h1 { font-size: clamp(22px, 2.2vw, 28px); } h2 { font-size: 17px; } h3 { font-size: 15px; }
+.muted { color: var(--muted); } .faint { color: var(--faint); font-size: 13px; }
 
-/* sidebar */
-aside { border-right: 1px solid var(--line); padding: 20px 16px; height: 100svh; position: sticky; top: 0; overflow-y: auto; }
-.brand { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; }
-.logo { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; font-weight: 800;
-  background: linear-gradient(in oklch 135deg, var(--green), var(--blue)); color: oklch(15% 0.02 265); }
-.brand b { font-size: 17px; letter-spacing: -0.01em; } .brand small { display: block; color: var(--muted); font-size: 12px; }
-.day { color: var(--faint); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; margin: 18px 6px 8px; }
-.sess { width: 100%; text-align: left; background: transparent; border: 1px solid transparent; border-radius: 12px;
-  padding: 12px; min-height: 44px; cursor: pointer; display: block; transition: background .15s, border-color .15s; }
-.sess:hover { background: var(--panel); } .sess[aria-current="true"] { background: var(--raised); border-color: var(--line-strong); }
-.sess .t { font-weight: 600; font-size: 14px; } .sess .m { color: var(--muted); font-size: 12px; margin: 2px 0 8px; }
-.mini { height: 4px; border-radius: 4px; background: var(--line); overflow: hidden; }
-.mini i { display: block; height: 100%; background: var(--green); border-radius: 4px; }
-.live { display: inline-flex; align-items: center; gap: 6px; color: var(--red); font-size: 11px; font-weight: 700; letter-spacing: .06em; }
-.live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: pulse 1.4s infinite; }
+/* ---------- top bar: NUST blue, both logos ---------- */
+.topbar { position: sticky; top: 0; z-index: 20; height: var(--top); display: flex; align-items: center; gap: 18px;
+  padding: 0 clamp(12px, 2vw, 24px) 0 clamp(12px, 2vw, 20px); color: oklch(97% 0.01 var(--h));
+  background: linear-gradient(in oklch 100deg, var(--blue-950), var(--blue-900) 60%, oklch(36% 0.11 var(--h)));
+  box-shadow: 0 6px 20px oklch(24% 0.07 var(--h) / 0.25); padding-top: env(safe-area-inset-top); }
+.brandmarks { display: flex; align-items: center; gap: 12px; text-decoration: none; color: inherit; min-width: 0; }
+.brandmarks .emb { width: 40px; height: 40px; } .brandmarks .wm { height: 36px; }
+.sep { width: 1px; align-self: stretch; margin: 14px 0; background: oklch(100% 0 0 / 0.2); }
+.app { font-weight: 600; font-size: 15px; white-space: nowrap; } .app small { display: block; font-weight: 400; opacity: .75; font-size: 12px; }
+.topbar .spacer { flex: 1; }
+.course { position: relative; }
+.course select { appearance: none; background: oklch(100% 0 0 / 0.1); border: 1px solid oklch(100% 0 0 / 0.22); color: inherit;
+  border-radius: 10px; min-height: 40px; padding: 0 36px 0 12px; cursor: pointer; max-width: 46vw; }
+.course select option { color: var(--text); }
+.course::after { content: ""; position: absolute; right: 13px; top: 50%; width: 7px; height: 7px; border: solid currentColor;
+  border-width: 0 1.75px 1.75px 0; transform: translateY(-70%) rotate(45deg); pointer-events: none; }
+.who { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.avatar { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-weight: 600;
+  background: oklch(100% 0 0 / 0.16); border: 1px solid oklch(100% 0 0 / 0.25); }
+.menu-btn { display: none; background: transparent; border: 0; color: inherit; width: 44px; height: 44px; border-radius: 10px; cursor: pointer; }
 
-/* main */
-main { padding: 26px clamp(16px, 3vw, 36px) 40px; min-width: 0; }
-.head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
-h1 { margin: 0; font-size: clamp(20px, 2.4vw, 28px); letter-spacing: -0.02em; }
-.sub { color: var(--muted); font-size: 13px; margin-top: 4px; }
-.btn { background: var(--raised); border: 1px solid var(--line-strong); border-radius: 10px; padding: 0 14px; min-height: 40px; cursor: pointer; }
-.btn:hover { background: oklch(27% 0.02 265); }
-.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 14px; }
-.kpi { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 16px 18px; box-shadow: var(--shadow); }
-.kpi b { display: block; font-size: 34px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; }
-.kpi span { color: var(--muted); font-size: 13px; }
-.pop { animation: pop .5s cubic-bezier(.2, .9, .3, 1.4) both; }
-.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 16px 18px; box-shadow: var(--shadow); margin-bottom: 14px; }
-.card h2 { font-size: 14px; margin: 0 0 10px; color: var(--muted); font-weight: 600; }
-.chart svg { width: 100%; height: 120px; display: block; }
-.toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 4px 0 12px; }
-.seg { display: inline-flex; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 4px; }
-.seg button { border: 0; background: transparent; border-radius: 8px; padding: 0 12px; min-height: 36px; cursor: pointer; color: var(--muted); }
-.seg button[aria-pressed="true"] { background: var(--raised); color: var(--text); }
-.search { flex: 1; min-width: 180px; position: relative; }
-.search input { width: 100%; min-height: 44px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 0 40px 0 14px; }
-.search button { position: absolute; right: 6px; top: 6px; width: 32px; height: 32px; border: 0; border-radius: 8px; background: transparent;
-  cursor: pointer; color: var(--muted); transition: opacity .2s, filter .2s; }
-.search button[hidden] { display: block; opacity: 0; filter: blur(4px); pointer-events: none; }
+/* ---------- shell ---------- */
+.shell { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: calc(100svh - var(--top)); }
+nav.side { background: var(--surface); border-right: 1px solid var(--line); padding: 14px 10px; position: sticky; top: var(--top);
+  height: calc(100svh - var(--top)); overflow-y: auto; }
+.navlink { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; border-radius: 10px; color: var(--muted);
+  text-decoration: none; font-weight: 500; position: relative; transition: background .15s, color .15s; }
+.navlink svg { width: 20px; height: 20px; flex: none; }
+.navlink:hover { background: var(--sunk); color: var(--text); }
+.navlink[aria-current="page"] { background: var(--blue-soft); color: var(--blue); }
+.navlink .count { margin-left: auto; min-width: 22px; height: 22px; border-radius: 11px; padding: 0 7px; font-size: 12px; font-weight: 700;
+  display: grid; place-items: center; background: var(--amber-soft); color: var(--amber); }
+.navgroup { font-size: 12px; color: var(--faint); margin: 16px 12px 6px; font-weight: 600; }
+main { padding: 26px clamp(14px, 3vw, 36px) 48px; min-width: 0; max-width: 1320px; }
+.pagehead { display: flex; justify-content: space-between; align-items: flex-end; gap: 14px; flex-wrap: wrap; margin-bottom: 20px; }
+.crumbs { font-size: 13px; color: var(--muted); margin-bottom: 4px; } .crumbs a { color: var(--blue); text-decoration: none; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.btn { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px; border-radius: 10px; cursor: pointer;
+  background: var(--surface); border: 1px solid var(--line-2); font-weight: 500; white-space: nowrap; text-decoration: none; }
+.btn:hover { background: var(--sunk); } .btn svg { width: 18px; height: 18px; }
+.btn.primary { background: var(--blue); border-color: transparent; color: white; box-shadow: 0 4px 14px oklch(48% 0.16 var(--h) / 0.3); }
+.btn.primary:hover { background: oklch(44% 0.16 var(--h)); }
 
-/* roster */
-.roster { display: grid; gap: 10px; container-type: inline-size; }
-.row { display: grid; grid-template-columns: auto minmax(140px, 1.1fr) minmax(200px, 2fr) auto; gap: 16px; align-items: center;
-  background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: var(--pad) 16px var(--pad) var(--pad);
-  cursor: pointer; text-align: left; width: 100%; animation: rise .35s ease both; animation-delay: calc(var(--i) * 30ms); }
-.row:hover { border-color: var(--line-strong); background: oklch(21% 0.019 265); }
-.faces { display: flex; gap: 6px; }
-.face { width: 64px; height: 64px; border-radius: calc(var(--r) - var(--pad)); object-fit: cover; background: var(--raised);
-  display: grid; place-items: center; color: var(--faint); font-size: 10px; text-align: center; border: 1px solid var(--line); }
-.who b { display: block; font-size: 15px; margin-bottom: 4px; }
-.pill { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 10px; border-radius: 999px; }
-.P { color: var(--green); background: oklch(74% 0.16 152 / 0.14); } .U { color: var(--amber); background: oklch(80% 0.14 78 / 0.14); }
-.A { color: var(--red); background: oklch(68% 0.18 25 / 0.14); }
-.chip { font-size: 11px; color: var(--amber); border: 1px solid oklch(80% 0.14 78 / 0.35); border-radius: 999px; padding: 1px 8px; margin-left: 6px; }
-.bar { position: relative; height: 14px; border-radius: 7px; background: oklch(100% 0 0 / 0.05); overflow: hidden; }
-.bar i { position: absolute; top: 0; bottom: 0; border-radius: 2px; }
-.bar .mark { width: 2px; background: var(--text); border-radius: 0; }
-.barlab { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; margin-top: 6px; }
-.times { display: grid; grid-template-columns: repeat(3, 64px); text-align: center; font-size: 14px; }
-.times small { display: block; color: var(--faint); font-size: 10px; }
-.staff { display: flex; gap: 14px; flex-wrap: wrap; } .staff div { display: flex; gap: 10px; align-items: center; }
-.empty { color: var(--muted); padding: 40px; text-align: center; }
-.skel { background: linear-gradient(in oklch 90deg, var(--panel) 0%, var(--raised) 50%, var(--panel) 100%);
+/* ---------- blocks ---------- */
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 22px; }
+.kpi { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 16px 18px; box-shadow: var(--shadow); }
+.kpi .v { font-size: 32px; font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; }
+.kpi .l { color: var(--muted); font-size: 13px; margin-top: 2px; }
+.kpi.flag { border-color: oklch(55% 0.12 70 / 0.4); background: var(--amber-soft); }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow); padding: 18px; margin-bottom: 18px; }
+.panel > header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+.grid2 { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 18px; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-size: 12px; font-weight: 600; color: var(--muted); padding: 10px 12px; border-bottom: 1px solid var(--line-2); white-space: nowrap; }
+td { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+tbody tr { transition: background .12s; } tbody tr.click { cursor: pointer; } tbody tr.click:hover { background: var(--sunk); }
+.tablewrap { overflow-x: auto; margin: 0 -18px; padding: 0 18px; }
+.pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; white-space: nowrap; }
+.pill svg { width: 13px; height: 13px; }
+.P { color: var(--green); background: var(--green-soft); } .U { color: var(--amber); background: var(--amber-soft); }
+.A { color: var(--red); background: var(--red-soft); } .B { color: var(--blue); background: var(--blue-soft); }
+.face { width: 48px; height: 48px; border-radius: calc(var(--r) - var(--pad)); object-fit: cover; background: var(--sunk);
+  border: 1px solid var(--line); display: inline-grid; place-items: center; color: var(--faint); font-size: 11px; vertical-align: middle; }
+.face.lg { width: 76px; height: 76px; }
+.pair { display: inline-flex; gap: 6px; padding: var(--pad); border-radius: var(--r); background: var(--sunk); }
+.name { font-weight: 600; } .tiny { font-size: 12px; color: var(--faint); }
+.bar { position: relative; height: 12px; border-radius: 6px; background: var(--sunk); overflow: hidden; min-width: 160px; }
+.bar i { position: absolute; top: 0; bottom: 0; } .bar .mark { width: 2px; background: var(--text); }
+.meter { height: 8px; border-radius: 4px; background: var(--sunk); overflow: hidden; } .meter i { display: block; height: 100%; border-radius: 4px; }
+.chip { font-size: 12px; color: var(--amber); border: 1px solid oklch(55% 0.12 70 / 0.35); border-radius: 999px; padding: 1px 8px; }
+.toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+.seg { display: inline-flex; background: var(--sunk); border-radius: 12px; padding: 4px; }
+.seg button { border: 0; background: transparent; border-radius: 8px; padding: 0 12px; min-height: 36px; cursor: pointer; color: var(--muted); font-weight: 500; }
+.seg button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px oklch(30% 0.05 var(--h) / 0.12); }
+.search { position: relative; flex: 1; min-width: 200px; max-width: 360px; }
+.search input { width: 100%; min-height: 42px; border: 1px solid var(--line-2); border-radius: 10px; padding: 0 40px 0 38px; background: var(--surface); }
+.search > svg { position: absolute; left: 12px; top: 12px; width: 18px; height: 18px; color: var(--faint); }
+.search .clear { position: absolute; right: 5px; top: 5px; width: 32px; height: 32px; border: 0; border-radius: 8px; background: transparent;
+  cursor: pointer; color: var(--muted); transition: opacity .25s, filter .25s, transform .25s; }
+.search .clear.gone { opacity: 0; filter: blur(4px); transform: scale(.6); pointer-events: none; }   /* input clear with dissolve */
+.empty { text-align: center; padding: 48px 16px; color: var(--muted); }
+.empty svg { width: 40px; height: 40px; color: var(--faint); margin-bottom: 8px; }
+.facegroup { display: flex; padding-left: 10px; } .facegroup img { width: 38px; height: 38px; border-radius: 50%; object-fit: cover;
+  border: 2px solid var(--surface); margin-left: -10px; transition: margin .2s, transform .2s; box-shadow: 0 2px 6px oklch(30% 0.06 var(--h) / 0.2); }
+.facegroup:hover img { margin-left: 2px; } .facegroup img:hover { transform: translateY(-3px) scale(1.08); }   /* avatar group hover */
+.trend svg, .inview svg { width: 100%; display: block; }
+.legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); } .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+
+/* review cards */
+.reviews { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+.rcard { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 14px; box-shadow: var(--shadow);
+  transform-style: preserve-3d; transition: transform .2s ease, box-shadow .2s, opacity .35s, scale .35s; }
+.rcard.done { opacity: 0; scale: .96; }
+.rcard .faces { display: flex; gap: 8px; margin-bottom: 10px; }
+.rcard .faces figure { margin: 0; text-align: center; } .rcard figcaption { font-size: 11px; color: var(--faint); }
+.rcard .btns { display: flex; gap: 8px; margin-top: 12px; } .rcard .btns .btn { flex: 1; justify-content: center; }
+.btn.ok { color: var(--green); border-color: oklch(55% 0.13 152 / 0.4); } .btn.no { color: var(--red); border-color: oklch(55% 0.18 27 / 0.35); }
+.shake { animation: shake .4s; }
+
+/* skeleton */
+.sk { background: linear-gradient(in oklch 90deg, var(--sunk) 0%, oklch(99% 0.004 var(--h)) 50%, var(--sunk) 100%);
   background-size: 200% 100%; animation: shimmer 1.2s linear infinite; border-radius: var(--r); }
-.foot { color: var(--faint); font-size: 12px; line-height: 1.6; margin-top: 18px; max-width: 900px; }
+.reveal { animation: rise .32s ease both; animation-delay: calc(var(--i, 0) * 28ms); }   /* stagger */
+.pop { animation: pop .5s cubic-bezier(.2, .9, .3, 1.35) both; }
 
-/* student drawer */
-dialog { border: 1px solid var(--line-strong); border-radius: 20px; background: var(--panel); color: var(--text); padding: 0;
-  width: min(560px, 94vw); box-shadow: var(--shadow); }
-dialog::backdrop { background: oklch(5% 0.02 265 / 0.6); backdrop-filter: blur(3px); }
-.dh { display: flex; gap: 14px; align-items: center; padding: 18px; border-bottom: 1px solid var(--line); }
-.dh .face { width: 72px; height: 72px; border-radius: 12px; }
-.db { padding: 14px 18px 18px; max-height: 60svh; overflow-y: auto; }
-.hist { display: grid; grid-template-columns: 110px 1fr auto; gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+/* toast */
+.toasts { position: fixed; left: 50%; bottom: max(20px, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 50; display: grid; gap: 8px; }
+.toast { display: flex; align-items: center; gap: 12px; background: var(--blue-950); color: white; border-radius: 12px; padding: 10px 10px 10px 14px;
+  box-shadow: 0 10px 30px oklch(24% 0.07 var(--h) / 0.35); animation: toastIn .28s cubic-bezier(.2, .9, .3, 1.2) both; min-height: 44px; }
+.toast.out { animation: toastOut .22s ease forwards; } .toast button { background: oklch(100% 0 0 / 0.14); border: 0; color: white; border-radius: 8px; min-height: 32px; padding: 0 10px; cursor: pointer; }
+.toast .check { width: 22px; height: 22px; } .toast .check path { stroke-dasharray: 24; stroke-dashoffset: 24; animation: draw .4s .1s ease forwards; }   /* success check */
+
+/* drawer */
+dialog { border: 0; padding: 0; margin: 0 0 0 auto; height: 100svh; max-height: 100svh; width: min(480px, 100vw); background: var(--surface);
+  color: var(--text); box-shadow: -20px 0 50px oklch(24% 0.07 var(--h) / 0.2); }
+dialog[open] { animation: slideIn .28s cubic-bezier(.2, .8, .2, 1); }
+dialog::backdrop { background: oklch(24% 0.07 var(--h) / 0.35); backdrop-filter: blur(2px); }
+.dh { display: flex; gap: 14px; align-items: center; padding: 20px; border-bottom: 1px solid var(--line); }
+.db { padding: 6px 20px 24px; overflow-y: auto; max-height: calc(100svh - 120px); }
 .close { margin-left: auto; }
 
-@container (max-width: 900px) {                        /* narrow roster: faces | name | times, timeline underneath */
-  .row { grid-template-columns: auto 1fr auto; } .row .tl { grid-column: 1 / -1; grid-row: 2; padding: 0 8px 6px; }
-}
-@container (max-width: 560px) { .row { grid-template-columns: auto 1fr; } .row .times { grid-column: 1 / -1; } }
-@keyframes pop { from { transform: scale(.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+.confetti { position: fixed; inset: 0; pointer-events: none; z-index: 60; }
+.foot { color: var(--faint); font-size: 13px; line-height: 1.6; max-width: 72ch; margin-top: 8px; }
+.method { line-height: 1.7; max-width: 72ch; } .method p { margin: 0 0 12px; }
+.method dt { font-weight: 600; margin-top: 12px; } .method dd { margin: 2px 0 0; color: var(--muted); }
+.stagebar { display: flex; height: 26px; border-radius: 8px; overflow: hidden; background: var(--sunk); }
+.stagebar span { display: grid; place-items: center; color: white; font-size: 11px; font-weight: 600; white-space: nowrap; overflow: hidden; }
+
+@keyframes pop { from { transform: scale(.7); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes rise { from { transform: translateY(6px); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes shimmer { to { background-position: -200% 0; } }
-@keyframes pulse { 50% { opacity: .3; } }
-@media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
+@keyframes shake { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
+@keyframes toastIn { from { transform: translateY(16px) scale(.96); opacity: 0; } }
+@keyframes toastOut { to { transform: translateY(10px) scale(.96); opacity: 0; } }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+@keyframes slideIn { from { transform: translateX(40px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+@media (max-width: 980px) { .grid2 { grid-template-columns: 1fr; } }
 @media (max-width: 860px) {
-  body { grid-template-columns: 1fr; } aside { height: auto; position: static; border-right: 0; border-bottom: 1px solid var(--line); }
+  .shell { grid-template-columns: 1fr; } .menu-btn { display: grid; place-items: center; }
+  nav.side { position: fixed; z-index: 30; left: 0; top: var(--top); width: 270px; transform: translateX(-100%); transition: transform .25s; box-shadow: var(--shadow); }
+  nav.side.open { transform: none; } .brandmarks .wm, .sep, .who span { display: none; }
 }
 @media print {
-  :root { --bg: #fff; --panel: #fff; --raised: #f3f4f6; --text: #111; --muted: #444; --faint: #666; --line: #ddd; --line-strong: #ccc; --shadow: none; }
-  body { grid-template-columns: 1fr; } aside, .toolbar, .btn { display: none; } .row { break-inside: avoid; animation: none; }
+  .topbar, nav.side, .toolbar, .actions, .toasts { display: none !important; } .shell { display: block; } main { padding: 0; max-width: none; }
+  .panel, .kpi { box-shadow: none; break-inside: avoid; } tr { break-inside: avoid; } body { background: white; }
 }
 </style>
 </head>
 <body>
-<aside>
-  <div class="brand"><div class="logo">R</div><div><b>RollCall.ai</b><small>Attendance from the classroom camera</small></div></div>
-  <nav id="sessions" aria-label="Class sessions"><div class="skel" style="height:64px;margin:8px 0"></div><div class="skel" style="height:64px"></div></nav>
-</aside>
-<main id="main"><div class="skel" style="height:42px;width:40%;margin-bottom:20px"></div><div class="skel" style="height:110px;margin-bottom:14px"></div><div class="skel" style="height:420px"></div></main>
+<header class="topbar">
+  <button class="menu-btn" aria-label="Menu" onclick="document.querySelector('nav.side').classList.toggle('open')">
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <a class="brandmarks" href="#/overview" aria-label="RollCall.ai home">
+    <img class="emb" src="/assets/nust-emblem.png" alt="NUST" onerror="this.remove()">
+    <img class="wm" src="/assets/seecs-wordmark.png" alt="NUST School of Electrical Engineering and Computer Science" onerror="this.remove()">
+  </a>
+  <div class="sep"></div>
+  <div class="app">RollCall.ai<small>Attendance</small></div>
+  <div class="spacer"></div>
+  <label class="course"><span class="sr" hidden>Course</span><select id="course" aria-label="Course"></select></label>
+  <div class="who"><div class="avatar">IN</div><span>Instructor</span></div>
+</header>
+<div class="shell">
+  <nav class="side" aria-label="Sections" id="nav"></nav>
+  <main id="main"></main>
+</div>
 <dialog id="drawer"></dialog>
+<div class="toasts" id="toasts" aria-live="polite"></div>
 
 <script>
+/* ---------------- helpers ---------------- */
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const api = (p, opt) => fetch(p, {cache: "no-store", ...opt}).then(async r => r.ok ? r.json() : Promise.reject((await r.json().catch(() => ({}))).error || r.status));
 const CLS = {Present: "P", Uncertain: "U", Absent: "A"};
 const COL = {Present: "var(--green)", Uncertain: "var(--amber)", Absent: "var(--red)"};
-let sessions = [], current = null, filter = "All", query = "", timer = null;
-
-const prettyDate = d => new Date(d + "T00:00").toLocaleDateString(undefined, {weekday: "short", day: "numeric", month: "short", year: "numeric"});
-function clock(sec, start) {                       // seconds since the session start -> HH:MM (or mm:ss without a start clock)
+const REQUIRED = 75;                                      // NUST attendance requirement (%)
+const I = {                                               // one icon set, one stroke weight
+  overview: '<path d="M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-3H4zM14 7h6V4h-6z"/>',
+  live: '<circle cx="12" cy="12" r="3"/><path d="M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7"/>',
+  classes: '<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+  students: '<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3.2 2.9-5 5.5-5s4.9 1.8 5.5 5M15.5 5.2a3 3 0 0 1 0 5.6M17.5 14.4c1.7.6 2.7 2.1 3 4.6"/>',
+  review: '<path d="M9 11l2.5 2.5L16 9"/><rect x="3.5" y="3.5" width="17" height="17" rx="3"/>',
+  reports: '<path d="M7 3.5h7l4.5 4.5v12.5H7z"/><path d="M14 3.5V8h4.5M10 13h5M10 16.5h5"/>',
+  system: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 9h6v6H9zM9 1.5V4M15 1.5V4M9 20v2.5M15 20v2.5M1.5 9H4M1.5 15H4M20 9h2.5M20 15h2.5"/>',
+  method: '<rect x="4.5" y="10.5" width="15" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
+  print: '<path d="M7 8V3.5h10V8M7 17H4.5V9.5a1.5 1.5 0 0 1 1.5-1.5h12a1.5 1.5 0 0 1 1.5 1.5V17H17"/><path d="M7 13.5h10v7H7z"/>',
+  download: '<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M4.5 19.5h15"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  empty: '<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M9 14.5h6"/>',
+};
+const icon = (n, cls = "") => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[n]}</svg>`;
+const prettyDate = (d, long) => new Date(d + "T00:00").toLocaleDateString("en-GB", long ? {weekday: "long", day: "numeric", month: "long", year: "numeric"} : {weekday: "short", day: "numeric", month: "short"});
+function clock(sec, start) {
   if (sec == null) return "–";
   if (!start) return `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
   const [h, m] = start.split(":").map(Number), t = h * 60 + m + Math.floor(sec / 60);
   return `${String(Math.floor(t / 60) % 24).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
 }
-const dur = s => { const t = Math.round(s); return t >= 600 ? `${Math.round(t / 60)} min` : `${Math.floor(t / 60)} min ${String(t % 60).padStart(2, "0")} s`; };
-const api = p => fetch(p, {cache: "no-store"}).then(r => r.ok ? r.json() : Promise.reject(r.status));
-
-function countUp(el, to, suffix = "") {            // number pop-in
-  const t0 = performance.now(), from = 0;
-  el.classList.add("pop");
-  const step = now => { const k = Math.min(1, (now - t0) / 600); el.textContent = Math.round(from + (to - from) * (1 - (1 - k) ** 3)) + suffix;
-    if (k < 1) requestAnimationFrame(step); };
+const dur = s => { const t = Math.round(s || 0); return t >= 600 ? `${Math.round(t / 60)} min` : `${Math.floor(t / 60)} min ${String(t % 60).padStart(2, "0")} s`; };
+const pct = (a, b) => b ? Math.round(100 * a / b) : 0;
+const img = (sess, f, cls = "face", alt = "") => f ? `<img class="${cls}" src="/img/ev/${encodeURI(sess)}/${encodeURIComponent(f)}" alt="${esc(alt)}" loading="lazy">`
+  : `<span class="${cls}">${alt === "captured" ? "not seen" : "–"}</span>`;
+function countUp(el, to, suf = "") {                  // number pop-in
+  if (!el) return; el.classList.add("pop"); const t0 = performance.now();
+  const step = now => { const k = Math.min(1, (now - t0) / 650); el.textContent = Math.round(to * (1 - (1 - k) ** 3)) + suf; if (k < 1) requestAnimationFrame(step); };
   requestAnimationFrame(step);
 }
+function toast(html, undo) {                          // toast open / close
+  const t = document.createElement("div"); t.className = "toast";
+  t.innerHTML = `<svg class="check" viewBox="0 0 24 24" fill="none" stroke="oklch(80% 0.15 152)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${I.check}</svg><span>${html}</span>${undo ? '<button>Undo</button>' : ""}`;
+  $("#toasts").append(t);
+  const close = () => { t.classList.add("out"); setTimeout(() => t.remove(), 220); };
+  if (undo) t.querySelector("button").onclick = () => { close(); undo(); };
+  setTimeout(close, 4500);
+}
+function confetti() {                                 // review queue cleared
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const c = document.createElement("canvas"); c.className = "confetti"; c.width = innerWidth; c.height = innerHeight; document.body.append(c);
+  const g = c.getContext("2d"), cols = ["#2457b3", "#3f7ae0", "#7fa8f0", "#2e9e62", "#f0b429"];
+  const ps = Array.from({length: 120}, () => ({x: innerWidth / 2, y: innerHeight * .35, vx: (Math.random() - .5) * 14, vy: -Math.random() * 12 - 4,
+    s: 4 + Math.random() * 5, r: Math.random() * 6, c: cols[Math.random() * cols.length | 0]}));
+  let f = 0; (function tick() { g.clearRect(0, 0, c.width, c.height);
+    ps.forEach(p => { p.vy += .35; p.x += p.vx; p.y += p.vy; p.r += .2; g.save(); g.translate(p.x, p.y); g.rotate(p.r); g.fillStyle = p.c; g.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2); g.restore(); });
+    if (++f < 110) requestAnimationFrame(tick); else c.remove(); })();
+}
 
-async function loadSessions() {
-  sessions = await api("/api/sessions");
-  const nav = $("#sessions");
-  if (!sessions.length) { nav.innerHTML = `<div class="empty">No sessions yet. Run industry/sg6_run.py to record one.</div>`; return; }
-  let html = "", last = "";
-  for (const s of sessions) {
-    if (s.date !== last) { html += `<div class="day">${esc(prettyDate(s.date))}</div>`; last = s.date; }
-    const pct = s.enrolled ? 100 * s.counts.Present / s.enrolled : 0;
-    html += `<button class="sess" data-id="${esc(s.id)}" aria-current="${current === s.id}">
-      <div class="t">${esc(s.title)} ${s.live ? '<span class="live">LIVE</span>' : ""}</div>
-      <div class="m num">${esc([s.room, s.clock, s.minutes != null ? dur(s.minutes * 60) : ""].filter(Boolean).join(" · "))}</div>
-      <div class="mini"><i style="width:${pct}%"></i></div>
-      <div class="m num" style="margin:6px 0 0">${s.counts.Present}/${s.enrolled} present</div></button>`;
+/* ---------------- data ---------------- */
+let booted = false, all = [], course = localStorage.getItem("rc.course") || "", details = {}, timer = null;
+async function load() {
+  all = await api("/api/sessions");
+  const titles = [...new Set(all.map(s => s.title))];
+  if (!titles.includes(course)) course = titles[0] || "";
+  $("#course").innerHTML = titles.map(t => `<option ${t === course ? "selected" : ""}>${esc(t)}</option>`).join("") || "<option>No courses yet</option>";
+  const mine = all.filter(s => s.title === course);
+  const got = await Promise.all(mine.map(s => api("/api/session/" + s.id)));
+  details = Object.fromEntries(got.map(d => [d.id, d]));
+}
+const sessionsOf = () => all.filter(s => s.title === course);           // newest first
+function register() {                                                   // course register: one row per student
+  const st = {};
+  for (const s of sessionsOf()) for (const r of (details[s.id]?.students || [])) {
+    const x = st[r.sid] ??= {sid: r.sid, name: r.name, held: 0, attended: 0, last: null, photo: null, history: []};
+    x.held++; if (r.status === "Present") { x.attended++; x.last ??= s.date; }
+    x.photo ??= r.enrolled_img ? [s.id, r.enrolled_img] : null;
+    x.history.push({s, r});
   }
-  nav.innerHTML = html;
-  nav.querySelectorAll(".sess").forEach(b => b.onclick = () => openSession(b.dataset.id));
-  if (!current) openSession(sessions[0].id);
+  return Object.values(st).map(x => ({...x, pct: pct(x.attended, x.held)})).sort((a, b) => a.name.localeCompare(b.name));
+}
+const queue = () => sessionsOf().flatMap(s => (details[s.id]?.students || []).filter(r => r.status === "Uncertain").map(r => ({s, r})));
+
+/* ---------------- shell ---------------- */
+const TABS = [["overview", "Overview"], ["live", "Live class"], ["classes", "Classes"], ["students", "Students"],
+  ["review", "Review"], ["reports", "Reports"], ["system", "System"], ["method", "Method & privacy"]];
+function nav(active) {
+  const q = queue().length, live = sessionsOf().some(s => s.live);
+  $("#nav").innerHTML = `<div class="navgroup">${esc(course || "Course")}</div>` + TABS.map(([k, label], i) =>
+    (i === 6 ? '<div class="navgroup">Setup</div>' : "") +
+    `<a class="navlink" href="#/${k}" aria-current="${active === k ? "page" : "false"}">${icon(k)}<span>${label}</span>${
+      k === "review" && q ? `<span class="count num">${q}</span>` : k === "live" && live ? '<span class="count B" style="background:var(--blue-soft);color:var(--blue)">ON</span>' : ""}</a>`).join("");
+}
+function skeleton() { $("#main").innerHTML = `<div class="sk" style="height:38px;width:40%;margin-bottom:22px"></div>
+  <div class="kpis">${'<div class="sk" style="height:98px"></div>'.repeat(4)}</div><div class="sk" style="height:320px"></div>`; }
+function head(title, crumbs, sub, actions = "") {
+  return `<div class="pagehead"><div>${crumbs ? `<div class="crumbs">${crumbs}</div>` : ""}<h1>${title}</h1>${sub ? `<div class="muted" style="margin-top:4px">${sub}</div>` : ""}</div><div class="actions">${actions}</div></div>`;
+}
+function kpi(id, label, flag) { return `<div class="kpi ${flag ? "flag" : ""}"><div class="v num" id="${id}">0</div><div class="l">${label}</div></div>`; }
+
+/* ---------------- views ---------------- */
+function viewOverview() {
+  const ss = sessionsOf(), reg = register(), q = queue();
+  if (!ss.length) return emptyView("No classes recorded yet", "Start RollCall on the Jetson in a classroom; each class appears here.");
+  const avg = Math.round(ss.reduce((a, s) => a + pct(s.counts.Present, s.enrolled), 0) / ss.length);
+  const low = reg.filter(r => r.pct < REQUIRED), last = details[ss[0].id];
+  const presentFaces = last.students.filter(r => r.status === "Present" && r.evidence).slice(0, 12);
+  const trend = [...ss].reverse();
+  const W = 640, H = 170, bw = Math.min(56, W / Math.max(trend.length, 1) * .55);
+  const bars = trend.map((s, i) => { const x = (i + .5) * W / trend.length, p = pct(s.counts.Present, s.enrolled), h = (H - 40) * p / 100;
+    return `<g><rect x="${x - bw / 2}" y="${H - 22 - h}" width="${bw}" height="${h}" rx="6" fill="url(#tb)"/>
+      <text x="${x}" y="${H - 28 - h}" text-anchor="middle" font-size="12" font-weight="600" fill="var(--text)">${p}%</text>
+      <text x="${x}" y="${H - 6}" text-anchor="middle" font-size="11" fill="var(--muted)">${esc(prettyDate(s.date))}</text></g>`; }).join("");
+  const req = H - 22 - (H - 40) * REQUIRED / 100;
+  return head(esc(course), "", `${ss.length} class${ss.length > 1 ? "es" : ""} recorded · ${reg.length} students enrolled`) +
+    `<div class="kpis">${kpi("k1", "Classes recorded")}${kpi("k2", "Average attendance")}${kpi("k3", `Students below ${REQUIRED}%`, low.length)}${kpi("k4", "Decisions awaiting review", q.length)}</div>
+    <div class="grid2">
+      <section class="panel"><header><h2>Latest class</h2><a class="btn" href="#/class/${encodeURIComponent(ss[0].id)}">Open register</a></header>
+        <div style="display:flex;align-items:center;gap:22px;flex-wrap:wrap">
+          ${ring(pct(last.counts.Present, last.enrolled))}
+          <div><div class="name" style="font-size:17px">${esc(prettyDate(last.date, true))}</div>
+            <div class="muted">${esc([last.room, last.clock && `${last.clock}–${clock(last.seconds, last.clock)}`].filter(Boolean).join(" · "))}</div>
+            <div style="margin:10px 0 6px" class="num"><b>${last.counts.Present}</b> present · <b>${last.counts.Uncertain}</b> to review · <b>${last.counts.Absent}</b> absent</div>
+            <div class="facegroup" title="Captured faces of students marked present">${presentFaces.map(r => img(last.id, r.evidence, "", r.name)).join("")}</div></div></div></section>
+      <section class="panel"><header><h2>Below the ${REQUIRED}% requirement</h2><span class="faint">${low.length} of ${reg.length}</span></header>
+        ${low.length ? `<table><tbody>${low.slice(0, 6).map(r => `<tr class="click" data-sid="${esc(r.sid)}"><td>${r.photo ? img(r.photo[0], r.photo[1]) : '<span class="face">–</span>'}</td>
+          <td><div class="name">${esc(r.name)}</div><div class="tiny num">${r.attended} of ${r.held} classes</div></td>
+          <td style="width:38%"><div class="meter"><i style="width:${r.pct}%;background:${r.pct >= 50 ? "var(--amber)" : "var(--red)"}"></i></div></td><td class="num" style="text-align:right;font-weight:600">${r.pct}%</td></tr>`).join("")}</tbody></table>
+          ${low.length > 6 ? `<a class="btn" style="margin-top:10px" href="#/students">See all ${low.length}</a>` : ""}`
+          : `<div class="empty" style="padding:24px">Everyone is at or above ${REQUIRED}%.</div>`}</section>
+    </div>
+    <section class="panel trend"><header><h2>Attendance by class</h2><span class="legend"><span><i style="background:var(--blue)"></i>present</span><span><i style="background:var(--red)"></i>${REQUIRED}% requirement</span></span></header>
+      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Attendance percentage per class"><defs><linearGradient id="tb" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="oklch(55% 0.16 258)"/><stop offset="1" stop-color="oklch(70% 0.11 258)"/></linearGradient></defs>
+      <line x1="0" x2="${W}" y1="${req}" y2="${req}" stroke="var(--red)" stroke-dasharray="4 4" stroke-width="1.2"/>${bars}</svg>
+      ${ss.length < 3 ? `<div class="faint">The trend fills in as more classes are recorded.</div>` : ""}</section>`;
+}
+function ring(p) {
+  const r = 38, c = 2 * Math.PI * r;
+  return `<svg width="104" height="104" viewBox="0 0 104 104" aria-label="${p}% present"><circle cx="52" cy="52" r="${r}" fill="none" stroke="var(--sunk)" stroke-width="10"/>
+    <circle cx="52" cy="52" r="${r}" fill="none" stroke="var(--blue)" stroke-width="10" stroke-linecap="round" stroke-dasharray="${c}" stroke-dashoffset="${c}"
+      transform="rotate(-90 52 52)" style="transition:stroke-dashoffset .9s cubic-bezier(.2,.8,.2,1)" data-to="${c * (1 - p / 100)}"/>
+    <text x="52" y="58" text-anchor="middle" font-size="20" font-weight="700" fill="var(--text)" class="num">${p}%</text></svg>`;
 }
 
-async function openSession(id, quiet = false) {
-  current = id;
-  document.querySelectorAll(".sess").forEach(b => b.setAttribute("aria-current", b.dataset.id === id));
-  if (!quiet) $("#main").innerHTML = `<div class="skel" style="height:42px;width:40%;margin-bottom:20px"></div><div class="skel" style="height:110px;margin-bottom:14px"></div><div class="skel" style="height:420px"></div>`;
-  const s = await api("/api/session/" + id);
-  render(s, quiet);
-  clearTimeout(timer);
-  if (s.live) timer = setTimeout(() => openSession(id, true), 5000);   // live class: refresh every 5 s
+let filter = "All", query = "";
+function viewClass(id) {
+  const s = details[id]; if (!s) return emptyView("Class not found", "It may belong to another course.");
+  const rows = s.students.filter(r => (filter === "All" || r.status === filter) && r.name.toLowerCase().includes(query.toLowerCase()))
+    .sort((a, b) => "PUA".indexOf(CLS[a.status]) - "PUA".indexOf(CLS[b.status]) || a.name.localeCompare(b.name));
+  const n = Math.max(s.n_bins, 1);
+  const tr = rows.map((r, i) => {
+    const segs = r.bins.map(b => `<i style="left:${b / n * 100}%;width:${Math.max(100 / n, .5)}%;background:${COL[r.status]}"></i>`).join("");
+    const mark = r.decided != null && s.seconds ? `<i class="mark" style="left:${r.decided / s.seconds * 100}%"></i>` : "";
+    const why = r.reviewed ? `<div class="tiny">${r.auto === r.status ? "confirmed" : `changed from ${r.auto}`} by instructor</div>` : r.late ? '<div><span class="chip">first seen late</span></div>' : "";
+    return `<tr class="click reveal" style="--i:${i}" data-sid="${esc(r.sid)}"><td><span class="pair">${img(s.id, r.enrolled_img, "face", "enrolled")}${img(s.id, r.evidence, "face", "captured")}</span></td>
+      <td><div class="name">${esc(r.name)}</div><span class="pill ${CLS[r.status]}">${r.status}</span>${why}</td>
+      <td style="min-width:200px"><div class="bar">${segs}${mark}</div><div class="tiny num" style="margin-top:4px">seen ${dur(r.seen_s)} of ${dur(s.seconds)} · ${pct(r.seen_s, s.seconds)}%</div></td>
+      <td class="num">${clock(r.first, s.clock)}</td><td class="num">${clock(r.last, s.clock)}</td><td class="num">${clock(r.decided, s.clock)}</td></tr>`; }).join("");
+  return head(esc(prettyDate(s.date, true)), `<a href="#/classes">Classes</a> / ${esc(prettyDate(s.date))}`,
+      esc([s.room, s.clock && `${s.clock}–${clock(s.seconds, s.clock)}`, dur(s.seconds), s.live ? "recording now" : ""].filter(Boolean).join(" · ")),
+      `<a class="btn" href="/api/export/${encodeURI(s.id)}.csv">${icon("download")}Export CSV</a><button class="btn primary" onclick="print()">${icon("print")}Print register</button>`) +
+    `<div class="kpis">${kpi("k1", "Present")}${kpi("k2", "Awaiting review", s.counts.Uncertain)}${kpi("k3", "Absent")}${kpi("k4", `Attendance (${s.counts.Present} of ${s.enrolled})`)}</div>
+    ${inView(s)}
+    <section class="panel"><div class="toolbar"><div class="seg" role="group" aria-label="Filter">${["All", "Present", "Uncertain", "Absent"].map(f => `<button aria-pressed="${f === filter}" data-f="${f}">${f}</button>`).join("")}</div>
+      ${searchBox()}</div>
+      <div class="tablewrap"><table><thead><tr><th>Enrolled · captured</th><th>Student</th><th>When the camera saw them</th><th>First seen</th><th>Last seen</th><th>Marked</th></tr></thead>
+      <tbody>${tr || `<tr><td colspan="6" class="empty">No students match.</td></tr>`}</tbody></table></div></section>
+    ${s.staff.length ? `<section class="panel"><header><h2>Staff recognised</h2></header><div style="display:flex;gap:18px;flex-wrap:wrap">${s.staff.map(t =>
+      `<div style="display:flex;gap:10px;align-items:center">${img(s.id, t.evidence)}<div><div class="name">${esc(t.name)}</div><div class="tiny">seen ${dur(t.seen_s)}</div></div></div>`).join("")}</div></section>` : ""}
+    <p class="foot">Marked present after 20 confident sightings within 60 seconds. The bar shows the 10-second slots in which the camera had the student's identity locked; the dark line is the moment they were marked. "Captured" is the clearest face of that student in this class.</p>`;
 }
-
-function chart(s) {
+function inView(s) {
   const n = s.in_view.length; if (n < 2) return "";
-  const W = 1000, H = 120, max = Math.max(s.enrolled, 1);
-  const pts = s.in_view.map((v, i) => `${(i / (n - 1) * W).toFixed(1)},${(H - 8 - v / max * (H - 24)).toFixed(1)}`);
-  const ticks = [0, .25, .5, .75, 1].map(f => `<text x="${f * W}" y="${H}" fill="var(--faint)" font-size="11"
-    text-anchor="${f === 0 ? "start" : f === 1 ? "end" : "middle"}">${clock(f * s.seconds, s.clock)}</text>`).join("");
-  return `<div class="card chart"><h2>Enrolled students in view over the class</h2>
-    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Students in view over time">
-      <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--green)" stop-opacity=".45"/>
-      <stop offset="1" stop-color="var(--green)" stop-opacity="0"/></linearGradient></defs>
-      <polygon points="0,${H - 8} ${pts.join(" ")} ${W},${H - 8}" fill="url(#g)"/>
-      <polyline points="${pts.join(" ")}" fill="none" stroke="var(--green)" stroke-width="2" vector-effect="non-scaling-stroke"/>
-      ${ticks}</svg></div>`;
+  const W = 1000, H = 110, mx = Math.max(s.enrolled, 1);
+  const pts = s.in_view.map((v, i) => `${(i / (n - 1) * W).toFixed(1)},${(H - 18 - v / mx * (H - 30)).toFixed(1)}`).join(" ");
+  const ticks = [0, .25, .5, .75, 1].map(f => `<text x="${f * W}" y="${H - 2}" font-size="11" fill="var(--faint)" text-anchor="${f === 0 ? "start" : f === 1 ? "end" : "middle"}">${clock(f * s.seconds, s.clock)}</text>`).join("");
+  return `<section class="panel inview"><header><h2>Enrolled students in view during the class</h2><span class="faint num">of ${s.enrolled} enrolled</span></header>
+    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:110px" role="img" aria-label="Students in view over time"><defs><linearGradient id="iv" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="oklch(48% 0.16 258)" stop-opacity=".28"/><stop offset=".6" stop-color="oklch(48% 0.16 258)" stop-opacity=".08"/><stop offset="1" stop-color="oklch(48% 0.16 258)" stop-opacity="0"/></linearGradient></defs>
+    <polygon points="0,${H - 18} ${pts} ${W},${H - 18}" fill="url(#iv)"/><polyline points="${pts}" fill="none" stroke="var(--blue)" stroke-width="2" vector-effect="non-scaling-stroke"/>${ticks}</svg></section>`;
+}
+function searchBox() { return `<div class="search">${icon("search")}<input id="q" placeholder="Search a student" aria-label="Search a student" value="${esc(query)}">
+  <button class="clear ${query ? "" : "gone"}" id="qx" aria-label="Clear search">${icon("x")}</button></div>`; }
+
+function viewClasses() {
+  const ss = sessionsOf(); if (!ss.length) return emptyView("No classes yet", "Recorded classes of this course appear here.");
+  return head("Classes", "", `${ss.length} recorded for ${esc(course)}`) + `<section class="panel"><div class="tablewrap"><table>
+    <thead><tr><th>Date</th><th>Time</th><th>Room</th><th>Duration</th><th>Present</th><th>Attendance</th><th>To review</th></tr></thead><tbody>${ss.map((s, i) =>
+    `<tr class="click reveal" style="--i:${i}" data-open="${esc(s.id)}"><td class="name">${esc(prettyDate(s.date, true))}</td><td class="num">${esc(s.clock || "–")}</td><td>${esc(s.room || "–")}</td>
+     <td class="num">${s.minutes != null ? dur(s.minutes * 60) : "–"}</td><td class="num">${s.counts.Present} / ${s.enrolled}</td>
+     <td style="min-width:160px"><div style="display:flex;align-items:center;gap:10px"><div class="meter" style="flex:1"><i style="width:${pct(s.counts.Present, s.enrolled)}%;background:var(--blue)"></i></div><span class="num">${pct(s.counts.Present, s.enrolled)}%</span></div></td>
+     <td>${s.counts.Uncertain ? `<span class="pill U num">${s.counts.Uncertain}</span>` : '<span class="faint">none</span>'} ${s.live ? '<span class="pill B">recording</span>' : ""}</td></tr>`).join("")}</tbody></table></div></section>`;
 }
 
-function row(s, st, i) {
-  const n = Math.max(s.n_bins, 1), col = COL[st.status];
-  const segs = st.bins.map(b => `<i style="left:${b / n * 100}%;width:${Math.max(100 / n, .6)}%;background:${col}"></i>`).join("");
-  const mark = st.decided != null && s.seconds ? `<i class="mark" style="left:${st.decided / s.seconds * 100}%" title="marked present"></i>` : "";
-  const img = (f, alt) => f ? `<img class="face" src="/img/ev/${encodeURI(s.id)}/${encodeURIComponent(f)}" alt="${alt}" loading="lazy">` : `<div class="face">${alt === "captured face" ? "not seen" : "–"}</div>`;
-  return `<button class="row" style="--i:${i}" data-sid="${esc(st.sid)}">
-    <div class="faces">${img(st.enrolled_img, "enrollment photo")}${img(st.evidence, "captured face")}</div>
-    <div class="who"><b>${esc(st.name)}</b><span class="pill ${CLS[st.status]}">${st.status}</span>${st.late ? '<span class="chip">first seen late</span>' : ""}</div>
-    <div class="tl"><div class="bar">${segs}${mark}</div>
-      <div class="barlab num"><span>seen ${dur(st.seen_s)} of ${dur(s.seconds)}</span><span>${s.seconds ? Math.round(100 * st.seen_s / s.seconds) : 0}%</span></div></div>
-    <div class="times num"><div>${clock(st.first, s.clock)}<small>first seen</small></div><div>${clock(st.last, s.clock)}<small>last seen</small></div>
-      <div>${clock(st.decided, s.clock)}<small>marked</small></div></div></button>`;
+function viewStudents() {
+  const reg = register().filter(r => r.name.toLowerCase().includes(query.toLowerCase()));
+  return head("Students", "", `Course register · ${register().length} enrolled · requirement ${REQUIRED}%`) + `<section class="panel"><div class="toolbar">${searchBox()}</div><div class="tablewrap"><table>
+    <thead><tr><th></th><th>Student</th><th>Classes attended</th><th>Attendance</th><th>Last marked present</th><th>Standing</th></tr></thead><tbody>${reg.map((r, i) =>
+    `<tr class="click reveal" style="--i:${i}" data-sid="${esc(r.sid)}"><td style="width:64px">${r.photo ? img(r.photo[0], r.photo[1]) : '<span class="face">–</span>'}</td><td class="name">${esc(r.name)}</td>
+     <td class="num">${r.attended} of ${r.held}</td><td style="min-width:150px"><div style="display:flex;align-items:center;gap:10px"><div class="meter" style="flex:1"><i style="width:${r.pct}%;background:${r.pct >= REQUIRED ? "var(--green)" : r.pct >= 50 ? "var(--amber)" : "var(--red)"}"></i></div><span class="num">${r.pct}%</span></div></td>
+     <td class="num">${r.last ? esc(prettyDate(r.last)) : "–"}</td><td>${r.pct >= REQUIRED ? '<span class="pill P">Meets requirement</span>' : `<span class="pill A">Below ${REQUIRED}%</span>`}</td></tr>`).join("") ||
+    '<tr><td colspan="6" class="empty">No students match.</td></tr>'}</tbody></table></div></section>`;
 }
 
-function render(s, quiet) {
-  const shown = s.students.filter(st => (filter === "All" || st.status === filter) && st.name.toLowerCase().includes(query.toLowerCase()))
-    .sort((a, b) => ("PUA".indexOf(CLS[a.status]) - "PUA".indexOf(CLS[b.status])) || a.name.localeCompare(b.name));
-  const rate = s.enrolled ? Math.round(100 * s.counts.Present / s.enrolled) : 0;
-  const end = clock(s.seconds, s.clock);
-  $("#main").innerHTML = `
-    <div class="head"><div><h1>${esc(s.title)} ${s.live ? '<span class="live">LIVE</span>' : ""}</h1>
-      <div class="sub num">${esc([prettyDate(s.date), s.room, s.clock ? `${s.clock}–${end}` : "", dur(s.seconds)].filter(Boolean).join(" · "))}</div></div>
-      <button class="btn" onclick="print()">Print / save PDF</button></div>
-    <div class="kpis">
-      <div class="kpi"><b class="num" id="k1" style="color:var(--green)">0</b><span>Present</span></div>
-      <div class="kpi"><b class="num" id="k2" style="color:var(--amber)">0</b><span>Uncertain · please review</span></div>
-      <div class="kpi"><b class="num" id="k3" style="color:var(--red)">0</b><span>Absent</span></div>
-      <div class="kpi"><b class="num" id="k4">0%</b><span>Attendance (${s.counts.Present} of ${s.enrolled})</span></div></div>
-    ${chart(s)}
-    <div class="toolbar"><div class="seg" role="group" aria-label="Filter">${["All", "Present", "Uncertain", "Absent"].map(f =>
-      `<button aria-pressed="${f === filter}" data-f="${f}">${f}</button>`).join("")}</div>
-      <div class="search"><input id="q" placeholder="Search a student" value="${esc(query)}" aria-label="Search a student">
-      <button id="qx" aria-label="Clear search" ${query ? "" : "hidden"}>✕</button></div></div>
-    <div class="roster">${shown.map((st, i) => row(s, st, i)).join("") || '<div class="empty">No students match.</div>'}</div>
-    ${s.staff.length ? `<div class="card" style="margin-top:14px"><h2>Staff recognised</h2><div class="staff">${s.staff.map(t =>
-      `<div><img class="face" src="/img/ev/${encodeURI(s.id)}/${encodeURIComponent(t.evidence)}" alt=""><div><b>${esc(t.name)}</b><div class="sub">seen ${dur(t.seen_s)}</div></div></div>`).join("")}</div></div>` : ""}
-    <div class="foot">Present = at least 20 confident sightings within 60 seconds. The bar shows the 10-second slots in which the student's
-      identity was locked on a tracked face; the white line is when they were marked. "Captured" is the highest-confidence face of that
-      student in this session. Uncertain = some evidence but not enough, so the instructor decides. No video is stored; faces shown here
-      are biometric data, for the instructor only.</div>`;
-  const set = (id, v, suf) => quiet ? ($(id).textContent = v + (suf || "")) : countUp($(id), v, suf);
-  set("#k1", s.counts.Present); set("#k2", s.counts.Uncertain); set("#k3", s.counts.Absent); set("#k4", rate, "%");
-  document.querySelectorAll(".seg button").forEach(b => b.onclick = () => { filter = b.dataset.f; render(s, true); });
+function viewReview() {
+  const q = queue();
+  const body = q.length ? `<div class="reviews">${q.map(({s, r}, i) => `<article class="rcard reveal" style="--i:${i}" data-s="${esc(s.id)}" data-sid="${esc(r.sid)}">
+      <div class="faces"><figure>${img(s.id, r.enrolled_img, "face lg", "enrolled")}<figcaption>enrolled</figcaption></figure>
+        <figure>${img(s.id, r.evidence, "face lg", "captured")}<figcaption>captured${r.score != null ? ` · match ${r.score.toFixed(2)}` : ""}</figcaption></figure></div>
+      <div class="name">${esc(r.name)}</div><div class="tiny">${esc(prettyDate(s.date))} · ${esc(s.room || "")} · seen ${dur(r.seen_s)}</div>
+      <div class="btns"><button class="btn ok" data-v="Present">${icon("check")}Mark present</button><button class="btn no" data-v="Absent">${icon("x")}Mark absent</button></div></article>`).join("")}</div>`
+    : `<div class="panel empty">${icon("review")}<div class="name" style="color:var(--text)">Nothing to review</div><div>Every decision in this course is settled.</div></div>`;
+  return head("Review", "", "The system was not sure about these students. Compare the faces and decide; you can undo.") + body;
+}
+
+function viewReports() {
+  const ss = sessionsOf();
+  return head("Reports", "", "Registers for each class, in the format the university system takes.") + `<section class="panel"><div class="tablewrap"><table>
+    <thead><tr><th>Class</th><th>Present</th><th>Reviewed</th><th></th></tr></thead><tbody>${ss.map(s => { const d = details[s.id], rv = d ? d.students.filter(r => r.reviewed).length : 0;
+    return `<tr><td><div class="name">${esc(prettyDate(s.date, true))}</div><div class="tiny">${esc([s.room, s.clock].filter(Boolean).join(" · "))}</div></td><td class="num">${s.counts.Present} / ${s.enrolled}</td>
+      <td class="num">${rv ? `${rv} decision${rv > 1 ? "s" : ""}` : "–"}</td><td style="text-align:right"><div class="actions" style="justify-content:flex-end">
+      <a class="btn" href="/api/export/${encodeURI(s.id)}.csv">${icon("download")}CSV</a><a class="btn" href="#/class/${encodeURIComponent(s.id)}">${icon("print")}Printable register</a></div></td></tr>`; }).join("") ||
+    '<tr><td colspan="4" class="empty">No classes yet.</td></tr>'}</tbody></table></div></section>`;
+}
+
+function viewSystem() {
+  const ss = sessionsOf().filter(s => details[s.id]?.system);
+  const COLS = {upload: "oklch(70% 0.05 258)", sg1: "oklch(48% 0.16 258)", sg2: "oklch(58% 0.14 230)", sg3: "oklch(55% 0.13 290)", sg4: "oklch(62% 0.12 200)", sg5: "oklch(65% 0.1 160)"};
+  const NAMES = {upload: "upload", sg1: "SG-1 detect", sg2: "SG-2 align", sg3: "SG-3 recognise", sg4: "SG-4 track", sg5: "SG-5 decide"};
+  return head("System", "", "How the Jetson pipeline ran in each class: speed, time per stage, memory, stream health.") + (ss.length ? ss.map(s => { const y = details[s.id].system, st = y.ms_stages || {}, tot = Object.values(st).reduce((a, b) => a + b, 0) || 1;
+    return `<section class="panel"><header><h2>${esc(prettyDate(s.date, true))}</h2><span class="faint">${esc(s.room || "")} · device ${esc(y.device || "–")}</span></header>
+      <div class="kpis" style="margin-bottom:14px"><div class="kpi"><div class="v num">${y.fps_end_to_end ?? "–"}</div><div class="l">frames per second</div></div>
+        <div class="kpi"><div class="v num">${y.ms_total ? Math.round(y.ms_total.mean) : "–"}<span style="font-size:15px"> ms</span></div><div class="l">per frame (p95 ${y.ms_total ? Math.round(y.ms_total.p95) : "–"} ms)</div></div>
+        <div class="kpi"><div class="v num">${y.frames?.toLocaleString() ?? "–"}</div><div class="l">frames processed</div></div>
+        <div class="kpi"><div class="v num">${y.peak_rss_mb ? (y.peak_rss_mb / 1024).toFixed(2) : "–"}<span style="font-size:15px"> GB</span></div><div class="l">peak memory</div></div>
+        <div class="kpi"><div class="v num">${y.stream_drops ?? 0}</div><div class="l">stream drops</div></div></div>
+      <div class="stagebar" role="img" aria-label="Time per stage">${Object.entries(st).filter(([, v]) => v / tot > .015).map(([k, v]) => `<span style="width:${100 * v / tot}%;background:${COLS[k] || "var(--faint)"}" title="${NAMES[k] || k}: ${v.toFixed(1)} ms">${v / tot > .1 ? `${NAMES[k] || k} ${Math.round(v)} ms` : ""}</span>`).join("")}</div>
+      <div class="legend" style="margin-top:8px;flex-wrap:wrap">${Object.entries(st).map(([k, v]) => `<span><i style="background:${COLS[k] || "var(--faint)"}"></i>${NAMES[k] || k} ${v.toFixed(1)} ms</span>`).join("")}</div></section>`; }).join("")
+    : `<div class="panel empty">${icon("system")}<div>No pipeline measurements for this course yet.</div></div>`);
+}
+
+function viewMethod() {
+  return head("Method & privacy", "", "What the system does with the camera feed, and what it keeps.") + `<section class="panel method">
+    <dl><dt>How a student is marked present</dt><dd>Every frame, faces are found, followed from frame to frame, aligned and compared with the student's enrollment photos.
+      An identity is locked on a face only after three agreeing matches. A student is marked present after 20 confident sightings within 60 seconds.</dd>
+    <dt>When the system is unsure</dt><dd>Students with some evidence but not enough are marked "Uncertain" and go to the Review tab. The instructor decides; the original system decision is kept next to it.</dd>
+    <dt>Measured accuracy</dt><dd>On a full 70-minute CR #29 lecture checked by hand: precision 1.00, recall 0.92 (12 of 13 present students found, no one marked present who was absent).</dd>
+    <dt>What is stored</dt><dd>No video. Per class: the decisions, when each enrolled student was seen, and one clear face per recognised person as evidence. Faces of people who are not enrolled are never saved.</dd>
+    <dt>Where and who</dt><dd>Only on the classroom Jetson and the instructor's machine, never in the cloud or on GitHub. Students enrolled with their consent; anyone can ask to be removed. Data is deleted after the course ends.</dd></dl></section>`;
+}
+function viewLive() {
+  const live = sessionsOf().find(s => s.live);
+  return live ? viewClass(live.id) : head("Live class") + `<div class="panel empty">${icon("live")}<div class="name" style="color:var(--text)">No class is being recorded right now</div>
+    <div style="max-width:52ch;margin:6px auto 0">Start RollCall on the Jetson in the classroom. This page shows the register filling in as students are recognised, updated every 5 seconds.</div></div>`;
+}
+function emptyView(t, s) { return `<div class="panel empty">${icon("empty")}<div class="name" style="color:var(--text)">${esc(t)}</div><div>${esc(s)}</div></div>`; }
+
+/* ---------------- router ---------------- */
+async function route(quiet = false) {
+  const [, tab = "overview", arg] = (location.hash || "#/overview").split("/").map(decodeURIComponent);
+  nav(tab === "class" ? "classes" : tab);
+  document.querySelector("nav.side").classList.remove("open");
+  const draw = () => {
+    const html = {overview: viewOverview, live: viewLive, classes: viewClasses, class: () => viewClass(arg), students: viewStudents,
+      review: viewReview, reports: viewReports, system: viewSystem, method: viewMethod}[tab]?.() ?? viewOverview();
+    $("#main").innerHTML = html; wire(tab, arg, quiet);
+  };
+  if (!quiet && booted && document.visibilityState === "visible" && document.startViewTransition &&
+      !matchMedia("(prefers-reduced-motion: reduce)").matches) document.startViewTransition(draw); else draw();
+  booted = true;
+  clearTimeout(timer);
+  const liveNow = sessionsOf().some(s => s.live);
+  timer = setTimeout(async () => { await load(); route(true); }, liveNow ? 5000 : 30000);   // live class: every 5 s
+}
+function wire(tab, arg, quiet) {
+  const s = tab === "class" ? details[arg] : tab === "live" ? details[sessionsOf().find(x => x.live)?.id] : null;
+  const set = (id, v, suf = "") => { const el = $("#" + id); if (!el) return; quiet ? el.textContent = v + suf : countUp(el, v, suf); };
+  if (tab === "overview" && sessionsOf().length) {
+    const ss = sessionsOf(), reg = register();
+    set("k1", ss.length); set("k2", Math.round(ss.reduce((a, x) => a + pct(x.counts.Present, x.enrolled), 0) / ss.length), "%");
+    set("k3", reg.filter(r => r.pct < REQUIRED).length); set("k4", queue().length);
+    requestAnimationFrame(() => document.querySelectorAll("circle[data-to]").forEach(c => c.style.strokeDashoffset = c.dataset.to));
+  }
+  if (s) { set("k1", s.counts.Present); set("k2", s.counts.Uncertain); set("k3", s.counts.Absent); set("k4", pct(s.counts.Present, s.enrolled), "%"); }
+  document.querySelectorAll(".seg button").forEach(b => b.onclick = () => { filter = b.dataset.f; route(true); });
   const q = $("#q"), qx = $("#qx");
-  q.oninput = () => { query = q.value; const pos = q.selectionStart; render(s, true); const n = $("#q"); n.focus(); n.setSelectionRange(pos, pos); };
-  qx.onclick = () => { query = ""; render(s, true); $("#q").focus(); };
-  document.querySelectorAll(".row").forEach(r => r.onclick = () => openStudent(s, r.dataset.sid));
+  if (q) {
+    q.oninput = () => { query = q.value; const p = q.selectionStart; route(true); const n = $("#q"); n.focus(); n.setSelectionRange(p, p); };
+    qx.onclick = () => { query = ""; route(true); $("#q").focus(); };
+  }
+  document.querySelectorAll("tr[data-open]").forEach(r => r.onclick = () => location.hash = "#/class/" + encodeURIComponent(r.dataset.open));
+  document.querySelectorAll("tr[data-sid]").forEach(r => r.onclick = () => openStudent(r.dataset.sid));
+  document.querySelectorAll(".rcard").forEach(card => {
+    card.onmousemove = e => { const b = card.getBoundingClientRect(), x = (e.clientX - b.left) / b.width - .5, y = (e.clientY - b.top) / b.height - .5;
+      card.style.transform = `perspective(700px) rotateY(${x * 6}deg) rotateX(${-y * 6}deg)`; };          // 3D tilt
+    card.onmouseleave = () => card.style.transform = "";
+    card.querySelectorAll("button[data-v]").forEach(b => b.onclick = () => decide(card, b.dataset.v));
+  });
 }
-
-async function openStudent(s, sid) {
-  const st = s.students.find(x => x.sid === sid), d = $("#drawer");
-  const photo = st.enrolled_img ? `<img class="face" src="/img/ev/${encodeURI(s.id)}/${encodeURIComponent(st.enrolled_img)}" alt="">` : `<div class="face">–</div>`;
-  d.innerHTML = `<div class="dh">${photo}<div><b style="font-size:18px">${esc(st.name)}</b><div class="sub" id="dsum">Loading history…</div></div>
-    <button class="btn close" onclick="drawer.close()" aria-label="Close">Close</button></div><div class="db" id="dbody"><div class="skel" style="height:120px"></div></div>`;
+async function decide(card, status) {                 // optimistic update with undo
+  const sess = card.dataset.s, sid = card.dataset.sid, name = card.querySelector(".name").textContent;
+  const r = details[sess].students.find(x => x.sid === sid), before = {status: r.status, reviewed: r.reviewed};
+  card.querySelectorAll("button").forEach(b => b.disabled = true);
+  card.querySelector(`button[data-v="${status}"]`).lastChild.textContent = status === "Present" ? "Marked present" : "Marked absent";   // text state swap
+  Object.assign(r, {status, reviewed: {status}});
+  try {
+    await api("/api/review", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({session: sess, sid, status})});
+    card.classList.add("done");
+    const left = queue().length;
+    setTimeout(async () => { await load(); route(true); if (!left) confetti(); }, 350);
+    toast(`${esc(name)} marked ${status.toLowerCase()}`, async () => {
+      await api("/api/review", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({session: sess, sid, status: null})});
+      await load(); route(true); toast(`Decision for ${esc(name)} undone`);
+    });
+  } catch (e) {
+    Object.assign(r, before); card.querySelectorAll("button").forEach(b => b.disabled = false);
+    card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake");                   // error state shake
+    toast(`Could not save: ${esc(e)}`);
+  }
+}
+function openStudent(sid) {
+  const r = register().find(x => x.sid === sid); if (!r) return;
+  const d = $("#drawer");
+  d.innerHTML = `<div class="dh">${r.photo ? img(r.photo[0], r.photo[1], "face lg") : '<span class="face lg">–</span>'}<div><div class="name" style="font-size:18px">${esc(r.name)}</div>
+    <div class="muted num">${r.attended} of ${r.held} classes · ${r.pct}%</div>${r.pct >= REQUIRED ? '<span class="pill P">Meets requirement</span>' : `<span class="pill A">Below ${REQUIRED}%</span>`}</div>
+    <button class="btn close" onclick="drawer.close()">Close</button></div>
+    <div class="db"><table><thead><tr><th>Class</th><th>Seen</th><th>Status</th></tr></thead><tbody>${r.history.map(({s, r: x}) =>
+    `<tr class="click" onclick="drawer.close();location.hash='#/class/${encodeURIComponent(s.id)}'"><td><div class="name">${esc(prettyDate(s.date))}</div><div class="tiny">${esc([s.room, s.clock].filter(Boolean).join(" · "))}</div></td>
+     <td style="min-width:120px"><div class="meter"><i style="width:${pct(x.seen_s, details[s.id]?.seconds)}%;background:${COL[x.status]}"></i></div><div class="tiny num">${dur(x.seen_s)}</div></td>
+     <td><span class="pill ${CLS[x.status]}">${x.status}</span></td></tr>`).join("")}</tbody></table></div>`;
   d.showModal();
-  const hist = await api("/api/student/" + encodeURIComponent(sid));
-  const present = hist.filter(h => h.status === "Present").length;
-  $("#dsum").textContent = `Present in ${present} of ${hist.length} sessions (${hist.length ? Math.round(100 * present / hist.length) : 0}%)`;
-  $("#dbody").innerHTML = hist.map(h => `<div class="hist num"><div>${esc(prettyDate(h.date))}<div class="sub">${esc(h.room)} ${esc(h.clock)}</div></div>
-    <div class="bar"><i style="left:0;width:${h.seconds ? 100 * h.seen_s / h.seconds : 0}%;background:${COL[h.status]}"></i></div>
-    <span class="pill ${CLS[h.status]}">${h.status}</span></div>`).join("") || '<div class="empty">No sessions.</div>';
 }
-
-loadSessions().catch(e => $("#main").innerHTML = `<div class="empty">Could not load sessions (${esc(e)}).</div>`);
-setInterval(() => loadSessions().catch(() => {}), 30000);       // new sessions / live flags
+$("#course").onchange = async e => { course = e.target.value; localStorage.setItem("rc.course", course); skeleton(); await load(); route(); };
+addEventListener("hashchange", () => { filter = "All"; query = ""; route(); });
+skeleton();
+load().then(() => route()).catch(e => $("#main").innerHTML = emptyView("Could not load attendance", String(e)));
 </script>
 </body>
 </html>

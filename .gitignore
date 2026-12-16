@@ -28,3 +28,5 @@ module_sg3/private_runs/
 module_sg3/gallery_*/
 # exported model files are rebuilt from the weights, not committed
 module_sg1/weights/*.onnx
+# NUST / SEECS logos are university marks: kept locally and bundled into the EXE, not published here
+industry/dashboard/assets/

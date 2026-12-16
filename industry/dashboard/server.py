@@ -8,6 +8,8 @@ A session folder is a complete record (enrollment photos included), so it can be
 Binds to 127.0.0.1 by default: the pages show student faces, so the network is opt-in.
 """
 import argparse
+import csv
+import io
 import json
 import sys
 import threading
@@ -56,6 +58,12 @@ class Store:
         meta.setdefault("date", time.strftime("%Y-%m-%d", mt))
         meta.setdefault("clock", "")
         live = bool(tl.get("live")) and time.time() - (d / "attendance.json").stat().st_mtime < 120
+        review = json.loads((d / "review.json").read_text()) if (d / "review.json").exists() else {}
+        for row in att["students"]:                                  # the instructor's decision wins; keep the system's
+            row["auto"] = row.get("status")
+            if row["student_id"] in review and row.get("status") in ("Present", "Uncertain", "Absent"):
+                row["status"] = review[row["student_id"]]["status"]
+                row["reviewed"] = review[row["student_id"]]
         return att, meta, tl, live
 
     def brief(self, d):
@@ -85,7 +93,8 @@ class Store:
                              "seen_s": len(bins) * bin_s, "evidence": ev.get(sid, {}).get("file"),
                              "score": ev.get(sid, {}).get("score"),
                              "enrolled_img": f"enroll_{sid}.jpg" if (d / "evidence" / f"enroll_{sid}.jpg").exists() else None,
-                             "late": first is not None and first > LATE_MIN * 60})
+                             "late": first is not None and first > LATE_MIN * 60,
+                             "auto": s.get("auto", s["status"]), "reviewed": s.get("reviewed")})
         staff = [{"name": v.get("name") or self.staff_names().get(k, k), "evidence": v["file"], "seen_s": len(seen.get(k, [])) * bin_s}
                  for k, v in ev.items() if k.startswith("staff:")]
         n_bins = int((end - start) // bin_s) + 1 if tl else 0
@@ -94,8 +103,40 @@ class Store:
             for b in s["bins"]:
                 if b < n_bins:
                     in_view[b] += 1
+        summ = json.loads((d / "summary.json").read_text()) if (d / "summary.json").exists() else {}
+        system = {k: summ.get(k) for k in ("frames", "fps_end_to_end", "device", "peak_rss_mb", "detections",
+                                           "tracks_confirmed", "stream_drops", "every")}
+        system["ms_total"] = (summ.get("ms_per_frame") or {}).get("total")
+        system["ms_stages"] = {k: v["mean"] for k, v in (summ.get("ms_per_frame") or {}).items() if v and k != "total"}
         return {**self.brief(d), "bin_s": bin_s, "n_bins": n_bins, "seconds": round(end - start, 1),
-                "students": students, "staff": staff, "in_view": in_view}
+                "students": students, "staff": staff, "in_view": in_view, "system": system if summ else None}
+
+    def review(self, sess, sid, status):
+        """Instructor confirms or overrides one decision; status None removes the override."""
+        d = (self.root / sess).resolve()
+        if self.root not in d.parents or not (d / "attendance.json").exists():
+            raise FileNotFoundError(sess)
+        if status not in (None, "Present", "Absent"):
+            raise ValueError("status must be Present, Absent or null")
+        f = d / "review.json"
+        rv = json.loads(f.read_text()) if f.exists() else {}
+        if status is None:
+            rv.pop(sid, None)
+        else:
+            rv[sid] = {"status": status, "by": "instructor", "at": time.strftime("%Y-%m-%d %H:%M")}
+        f.write_text(json.dumps(rv, indent=1))
+        return rv.get(sid)
+
+    def export_csv(self, sess):
+        d = self.session(sess)
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["Course", d["title"], "Room", d["room"], "Date", d["date"], "Start", d["clock"]])
+        w.writerow(["Name", "Student ID", "Status", "System decision", "Reviewed", "Minutes seen", "First seen (s)", "Last seen (s)"])
+        for st in sorted(d["students"], key=lambda r: r["name"]):
+            w.writerow([st["name"], st["sid"], st["status"], st["auto"], "yes" if st["reviewed"] else "",
+                        round(st["seen_s"] / 60, 1), st["first"], st["last"]])
+        return buf.getvalue()
 
     def student(self, sid):
         hist = []
@@ -143,6 +184,19 @@ def make_handler(store):
                     return self.send(store.session(path[len("/api/session/"):]))
                 if path.startswith("/api/student/"):
                     return self.send(store.student(path[len("/api/student/"):]))
+                if path.startswith("/api/export/") and path.endswith(".csv"):
+                    sess = path[len("/api/export/"):-4]
+                    body = store.export_csv(sess).encode("utf-8-sig")              # BOM so Excel reads names right
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/csv; charset=utf-8")
+                    self.send_header("Content-Disposition", f'attachment; filename="attendance_{sess.replace("/", "_")}.csv"')
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    return self.wfile.write(body)
+                if path.startswith("/assets/"):
+                    f = (HERE / "assets" / Path(path).name)
+                    if f.is_file():
+                        return self.send(f.read_bytes(), "image/png" if f.suffix == ".png" else "image/svg+xml", cache=True)
                 if path.startswith("/img/ev/"):                     # /img/ev/<session id>/<file>
                     sid, _, fname = path[len("/img/ev/"):].rpartition("/")
                     f = (store.root / sid / "evidence" / fname).resolve()
@@ -153,6 +207,17 @@ def make_handler(store):
                 self.send({"error": "not found"}, code=404)
             except Exception as e:
                 self.send({"error": str(e)}, code=500)
+
+        def do_POST(self):
+            if self.path != "/api/review":
+                return self.send({"error": "not found"}, code=404)
+            if self.client_address[0] not in ("127.0.0.1", "::1"):              # phones on the LAN can look, not change
+                return self.send({"error": "reviews only from the dashboard machine"}, code=403)
+            try:
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0) or b"{}")
+                self.send({"ok": True, "review": store.review(body["session"], body["sid"], body.get("status"))})
+            except (KeyError, ValueError, FileNotFoundError) as e:
+                self.send({"error": str(e)}, code=400)
     return H
 
 
