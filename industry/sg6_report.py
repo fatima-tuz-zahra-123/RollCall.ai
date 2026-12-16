@@ -60,7 +60,8 @@ def clock(sec, start_clock):
 
 
 def dur(minutes):
-    return f"{int(minutes)} min {int(round(minutes % 1 * 60)):02d} s" if minutes < 10 else f"{minutes:.0f} min"
+    m, sec = divmod(round(minutes * 60), 60)
+    return f"{m} min {sec:02d} s" if minutes < 10 else f"{minutes:.0f} min"
 
 
 def timeline_svg(bins, n_bins, decided_bin, colour):
