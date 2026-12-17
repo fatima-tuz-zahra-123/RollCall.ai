@@ -156,7 +156,7 @@ class CsiFrames:
                 got += k
             if got < self.size:
                 break
-            frame = np.frombuffer(bytes(buf), np.uint8).reshape(self.h, self.w, 3)
+            frame = np.frombuffer(buf, np.uint8).reshape(self.h, self.w, 3).copy()      # own, writable copy
             with self.cond:
                 self.frame, self.n = frame, self.n + 1
                 self.cond.notify()
