@@ -23,14 +23,13 @@ def b64(jpg_bytes):
 
 
 def enrollment_faces(gallery):
-    """student id -> 160 px face crop (JPEG bytes) from the first enrollment photo SG-3 used for that student."""
+    """student id -> 160 px face crop (JPEG bytes) from the most frontal enrollment photo SG-3 used for that student
+    (smallest |yaw| from YuNet's eye and nose points), so a person checking the report sees a face they can compare."""
     prov = json.loads((Path(gallery) / "provenance.private.json").read_text())
     det = cv2.FaceDetectorYN.create(str(REPO / "module_sg2/models/face_detection_yunet_2023mar.onnx"), "", (320, 320), 0.6)
-    out = {}
+    best = {}                                   # sid -> (|yaw|, crop)
     for row in prov["template_rows"]:
         sid = row["student_id"]
-        if sid in out:
-            continue
         hits = list((REPO / "module_sg3/private_data").glob("*/" + row["image_path"]))
         img = cv2.imread(str(hits[0])) if hits else None
         if img is None:
@@ -39,13 +38,19 @@ def enrollment_faces(gallery):
         small = cv2.resize(img, None, fx=f, fy=f)
         det.setInputSize(small.shape[1::-1])
         _, faces = det.detect(small)
+        yaw = 9.0
         if faces is not None:
-            x, y, w, h = (faces[faces[:, 2].argmax(), :4] / f).astype(int)
+            d = faces[faces[:, 2].argmax()]
+            x, y, w, h = (d[:4] / f).astype(int)
+            eye_l, eye_r, nose = d[4:6], d[6:8], d[8:10]
+            yaw = abs(nose[0] - (eye_l[0] + eye_r[0]) / 2) / max(1e-6, abs(eye_r[0] - eye_l[0]))
             s = int(max(w, h) * 1.4)
             cx, cy = x + w // 2, y + h // 2
             img = img[max(0, cy - s // 2):cy + s // 2, max(0, cx - s // 2):cx + s // 2]
-        out[sid] = cv2.imencode(".jpg", cv2.resize(img, (160, 160)), [cv2.IMWRITE_JPEG_QUALITY, 88])[1].tobytes()
-    return out
+        if sid not in best or yaw < best[sid][0]:
+            best[sid] = (yaw, img)
+    return {sid: cv2.imencode(".jpg", cv2.resize(img, (160, 160)), [cv2.IMWRITE_JPEG_QUALITY, 88])[1].tobytes()
+            for sid, (_, img) in best.items()}
 
 
 def clock(sec, start_clock):

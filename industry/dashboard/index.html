@@ -169,6 +169,20 @@ dialog::backdrop { background: oklch(24% 0.07 var(--h) / 0.35); backdrop-filter:
 @keyframes toastOut { to { transform: translateY(10px) scale(.96); opacity: 0; } }
 @keyframes draw { to { stroke-dashoffset: 0; } }
 @keyframes slideIn { from { transform: translateX(40px); opacity: 0; } }
+.btn[hidden] { display: none; }
+.demo { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(300px, 1fr); gap: 18px; align-items: start; }
+.stage { position: relative; aspect-ratio: 16 / 9; border-radius: calc(var(--r) - 6px); overflow: hidden; background: var(--blue-950);
+  display: grid; place-items: center; color: oklch(85% 0.03 var(--h)); }
+.stage img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.stage .idle { text-align: center; padding: 20px; } .stage .idle svg { width: 44px; height: 44px; opacity: .7; }
+.prog { margin-top: 12px; display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--muted); }
+.prog .meter { flex: 1; } .prog .meter i { background: var(--blue); transition: width .6s linear; }
+.big { font-size: 44px; font-weight: 700; line-height: 1; letter-spacing: -0.02em; }
+.dreg { list-style: none; margin: 12px 0 0; padding: 0; max-height: min(62svh, 560px); overflow-y: auto; }
+.dreg li { display: flex; align-items: center; gap: 10px; padding: 7px 4px; border-top: 1px solid var(--line); transition: background .3s; }
+.dreg li.new { animation: flash 1.6s ease-out; } @keyframes flash { from { background: var(--green-soft); } to { background: transparent; } }
+.dreg .face { width: 40px; height: 40px; } .dreg .who { flex: 1; min-width: 0; } .dreg .who .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 1100px) { .demo { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 @media (max-width: 980px) { .grid2 { grid-template-columns: 1fr; } }
 @media (max-width: 860px) {
@@ -456,8 +470,66 @@ function viewMethod() {
 }
 function viewLive() {
   const live = sessionsOf().find(s => s.live);
-  return live ? viewClass(live.id) : head("Live class") + `<div class="panel empty">${icon("live")}<div class="name" style="color:var(--text)">No class is being recorded right now</div>
-    <div style="max-width:52ch;margin:6px auto 0">Start RollCall on the Jetson in the classroom. This page shows the register filling in as students are recognised, updated every 5 seconds.</div></div>`;
+  if (live) return viewClass(live.id);
+  return head("Live class", "", "Three minutes of the CR #29 recording, played at real speed as if it were the classroom camera. Every face is found, tracked and recognised on this machine, and the register fills in as students are marked.",
+      `<button class="btn primary" id="demoGo">${icon("live")}Play 3-minute demo</button><button class="btn" id="demoStop" hidden>${icon("x")}Stop</button>`) +
+    `<div class="demo"><section class="panel"><div class="stage" id="stage"><div class="idle">${icon("live")}<div style="margin-top:8px">Press <b>Play 3-minute demo</b> to start the camera replay.</div></div></div>
+      <div class="prog"><span id="demoState">Ready</span><div class="meter"><i id="demoBar" style="width:0%"></i></div><span class="num" id="demoTime">00:00 / 03:00</span></div></section>
+     <section class="panel"><header><h2>Attendance</h2><span class="faint" id="demoNote">updates as it runs</span></header>
+      <div style="display:flex;align-items:baseline;gap:10px"><span class="big num" id="demoPresent">0</span><span class="muted" id="demoOf">present</span></div>
+      <ul class="dreg" id="demoReg"></ul><div id="demoStaff"></div></section></div>`;
+}
+let demoTimer = null, demoSeen = new Set();
+const mmss = s => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+function demoRender(st) {
+  if (!$("#demoReg")) return;
+  const s = st.session, done = !st.running;
+  $("#demoGo").hidden = st.running; $("#demoStop").hidden = !st.running;
+  $("#demoGo").lastChild.textContent = s && done ? "Play again" : "Play 3-minute demo";
+  const vt = s ? s.seconds : 0;
+  $("#demoBar").style.width = `${Math.min(100, 100 * vt / st.duration)}%`;
+  $("#demoTime").textContent = `${mmss(vt)} / ${mmss(st.duration)}`;
+  $("#demoState").textContent = st.error ? "Stopped with an error" : st.running ? (st.starting ? "Loading the models…" : "Live") : s ? "Finished" : "Ready";
+  if (st.error) toast(`Demo failed: ${esc(st.error.split("\n").filter(Boolean).pop() || "")}`);
+  if (!s) { $("#demoReg").innerHTML = ""; $("#demoPresent").textContent = "0"; return; }
+  if (done && !$("#stage img")) $("#stage").innerHTML = `<img src="/demo/last.jpg?${Date.now()}" alt="Last frame of the replay">`;
+  const rows = [...s.students].sort((a, b) => "PUA".indexOf(CLS[a.status]) - "PUA".indexOf(CLS[b.status]) || (a.decided ?? 1e9) - (b.decided ?? 1e9) || a.name.localeCompare(b.name));
+  $("#demoPresent").textContent = s.counts.Present;
+  $("#demoOf").textContent = `present of ${s.enrolled} enrolled${s.counts.Uncertain ? ` · ${s.counts.Uncertain} to review` : ""}`;
+  $("#demoNote").textContent = done ? "final" : "updates as it runs";
+  $("#demoReg").innerHTML = rows.map(r => {
+    const label = r.status === "Absent" ? (done ? "Absent" : "Not marked yet") : r.status;
+    const isNew = st.running && r.status === "Present" && !demoSeen.has(r.sid);
+    const pending = r.status === "Absent" && !done;
+    return `<li class="${isNew ? "new" : ""}">${img(s.id, r.enrolled_img, "face", "enrolled")}${r.evidence ? img(s.id, r.evidence, "face", "captured") : ""}
+      <div class="who"><div class="name">${esc(r.name)}</div><div class="tiny num">${r.decided != null ? `marked at ${mmss(r.decided)}` : r.seen_s ? `seen ${dur(r.seen_s)}` : "not seen yet"}</div></div>
+      ${pending ? "" : `<span class="pill ${CLS[r.status]}">${label}</span>`}</li>`; }).join("");
+  rows.filter(r => r.status === "Present").forEach(r => demoSeen.add(r.sid));
+  $("#demoStaff").innerHTML = s.staff.length ? `<div class="tiny" style="margin-top:10px">Staff recognised: ${s.staff.map(t => esc(t.name)).join(", ")}</div>` : "";
+}
+async function demoPoll() {
+  clearTimeout(demoTimer);
+  if (!location.hash.startsWith("#/live") || !$("#demoReg")) return;
+  try {
+    const st = await api("/api/demo");
+    demoRender(st);
+    if (st.running) {
+      const im = $("#stage img");
+      if (!im && !st.starting) $("#stage").innerHTML = `<img src="/demo/stream.mjpg?${Date.now()}" alt="Camera replay with face boxes and names">`;
+      demoTimer = setTimeout(demoPoll, 1500);
+    }
+  } catch (e) { toast(`Could not reach the demo: ${esc(e)}`); }
+}
+function wireDemo() {
+  const go = $("#demoGo"); if (!go) return;
+  go.onclick = async () => {
+    go.disabled = true; demoSeen = new Set();
+    try { demoRender(await api("/api/demo/start", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({title: course})})); demoPoll(); }
+    catch (e) { toast(`Could not start the demo: ${esc(e)}`); }
+    go.disabled = false;
+  };
+  $("#demoStop").onclick = async () => { await api("/api/demo/stop", {method: "POST"}); toast("Stopping the demo; the final register is being written"); };
+  demoPoll();
 }
 function emptyView(t, s) { return `<div class="panel empty">${icon("empty")}<div class="name" style="color:var(--text)">${esc(t)}</div><div>${esc(s)}</div></div>`; }
 
@@ -476,6 +548,7 @@ async function route(quiet = false) {
   booted = true;
   clearTimeout(timer);
   const liveNow = sessionsOf().some(s => s.live);
+  if (tab === "live" && !liveNow) return;                       // demo page: demoPoll() refreshes it in place
   timer = setTimeout(async () => { await load(); route(true); }, liveNow ? 5000 : 30000);   // live class: every 5 s
 }
 function wire(tab, arg, quiet) {
@@ -488,6 +561,7 @@ function wire(tab, arg, quiet) {
     requestAnimationFrame(() => document.querySelectorAll("circle[data-to]").forEach(c => c.style.strokeDashoffset = c.dataset.to));
   }
   if (s) { set("k1", s.counts.Present); set("k2", s.counts.Uncertain); set("k3", s.counts.Absent); set("k4", pct(s.counts.Present, s.enrolled), "%"); }
+  if (tab === "live") wireDemo();
   document.querySelectorAll(".seg button").forEach(b => b.onclick = () => { filter = b.dataset.f; route(true); });
   const q = $("#q"), qx = $("#qx");
   if (q) {

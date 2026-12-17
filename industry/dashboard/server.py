@@ -9,8 +9,10 @@ Binds to 127.0.0.1 by default: the pages show student faces, so the network is o
 """
 import argparse
 import csv
+import atexit
 import io
 import json
+import subprocess
 import sys
 import threading
 import time
@@ -24,6 +26,8 @@ FROZEN = getattr(sys, "frozen", False)
 HERE = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parent          # where index.html lives
 BASE = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parents[2] / "runs"
 LATE_MIN = 10            # first seen this long after the start -> "late?" flag (the camera may simply not have seen them)
+DEMO = {"start": 2100, "duration": 180, "date": "2026-10-06", "clock": "12:30", "room": "CR #29 (recording, replayed live)",
+        "video": "Class Dataset/CR # 29 - Tuesday 6 Oct 2026 - 1155 to 1305.mp4", "staff": "Tauseef"}
 
 
 def repo_root(root):
@@ -42,6 +46,8 @@ class Store:
         out = []
         for att_path in sorted(self.root.rglob("attendance.json")):
             d = att_path.parent
+            if d.parent.name == "demo":                               # demo replays stay out of the course register
+                continue
             try:
                 out.append(self.brief(d))
             except Exception as e:                                   # one broken folder must not hide the rest
@@ -156,7 +162,70 @@ class Store:
         return {"staff:" + k: v.get("source_label", k) for k, v in json.loads(p.read_text()).items()}
 
 
-def make_handler(store):
+class Demo:
+    """'Play 3-minute demo': runs sg6_run.py on a stretch of the CR #29 recording at real speed (like the live camera)
+    into <root>/demo/<time>/, with the annotated frame written to live.jpg for the browser. One demo at a time."""
+
+    def __init__(self, store, video):
+        self.store, self.video, self.proc, self.dir, self.t0 = store, video, None, None, None
+        atexit.register(self.kill)
+
+    def gallery(self):
+        repo = self.store.repo
+        for g in ("gallery_class_v3", "gallery_class"):                # the newest class enrollment, if present
+            if (repo / "module_sg3" / g / "sface_gallery.npz").exists():
+                return repo / "module_sg3" / g
+        raise FileNotFoundError("no class gallery in module_sg3")
+
+    def running(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def start(self, title):
+        if self.running():
+            return self.status()
+        repo = self.store.repo
+        if repo is None or not Path(self.video).is_file():
+            raise FileNotFoundError(f"demo video not found: {self.video}")
+        self.dir = self.store.root / "demo" / time.strftime("%Y%m%d_%H%M%S")
+        self.dir.mkdir(parents=True)
+        py = "python" if FROZEN else sys.executable                    # the EXE uses the laptop's Python environment
+        cmd = [py, str(repo / "industry" / "sg6_run.py"), "--source", str(self.video), "--realtime",
+               "--start", str(DEMO["start"]), "--duration", str(DEMO["duration"]), "--gallery", str(self.gallery()),
+               "--staff-names", DEMO["staff"], "--preview", str(self.dir / "live.jpg"), "--save-every", "3", "--demo",
+               "--title", title or "Class", "--room", DEMO["room"], "--date", DEMO["date"], "--clock", DEMO["clock"],
+               "--out", str(self.dir)]
+        log = open(self.dir / "run.log", "w")
+        self.proc = subprocess.Popen(cmd, cwd=str(repo), stdout=log, stderr=subprocess.STDOUT,
+                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        self.t0 = time.time()
+        return self.status()
+
+    def stop(self):
+        if self.running():
+            (self.dir / "STOP").touch()                                # sg6_run stops cleanly and writes the final files
+        return self.status()
+
+    def kill(self):
+        if self.running():
+            self.proc.kill()
+
+    def latest(self):
+        root = self.store.root / "demo"
+        runs = sorted(p for p in root.iterdir() if (p / "attendance.json").exists()) if root.is_dir() else []
+        return self.dir if self.dir and (self.dir / "attendance.json").exists() else (runs[-1] if runs else None)
+
+    def status(self):
+        d, run = self.latest(), self.running()
+        out = {"running": run, "duration": DEMO["duration"], "elapsed": round(time.time() - self.t0, 1) if run else None,
+               "starting": run and (d is None or d != self.dir), "session": None, "error": None}
+        if d is not None and (not run or d == self.dir):
+            out["session"] = self.store.session(str(d.relative_to(self.store.root)).replace("\\", "/"))
+        if not run and self.proc is not None and self.proc.returncode not in (0, None) and self.dir:
+            out["error"] = (self.dir / "run.log").read_text(errors="replace")[-600:]
+        return out
+
+
+def make_handler(store, demo):
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
@@ -173,6 +242,30 @@ def make_handler(store):
             self.end_headers()
             self.wfile.write(body)
 
+        def mjpeg(self):
+            """multipart JPEG stream of the demo's live.jpg: plays in a plain <img> tag."""
+            self.send_response(200)
+            self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            last, idle = 0.0, 0
+            try:
+                while idle < 600:                                         # 60 s with no new frame: stop
+                    f = demo.dir / "live.jpg" if demo.dir else None
+                    m = f.stat().st_mtime if f and f.exists() else 0.0
+                    if m != last:
+                        jpg, last, idle = f.read_bytes(), m, 0
+                        self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " +
+                                         str(len(jpg)).encode() + b"\r\n\r\n" + jpg + b"\r\n")
+                        self.wfile.flush()
+                    else:
+                        idle += 1
+                        if not demo.running() and idle > 20:
+                            break
+                    time.sleep(0.1)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                pass
+
         def do_GET(self):
             path = unquote(self.path.split("?")[0])
             try:
@@ -180,6 +273,14 @@ def make_handler(store):
                     return self.send((HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
                 if path == "/api/sessions":
                     return self.send(store.sessions())
+                if path == "/api/demo":
+                    return self.send(demo.status())
+                if path == "/demo/stream.mjpg":
+                    return self.mjpeg()
+                if path == "/demo/last.jpg":
+                    d = demo.latest()
+                    if d and (d / "live.jpg").is_file():
+                        return self.send((d / "live.jpg").read_bytes(), "image/jpeg")
                 if path.startswith("/api/session/"):
                     return self.send(store.session(path[len("/api/session/"):]))
                 if path.startswith("/api/student/"):
@@ -209,11 +310,16 @@ def make_handler(store):
                 self.send({"error": str(e)}, code=500)
 
         def do_POST(self):
-            if self.path != "/api/review":
+            if self.path not in ("/api/review", "/api/demo/start", "/api/demo/stop"):
                 return self.send({"error": "not found"}, code=404)
             if self.client_address[0] not in ("127.0.0.1", "::1"):              # phones on the LAN can look, not change
-                return self.send({"error": "reviews only from the dashboard machine"}, code=403)
+                return self.send({"error": "changes only from the dashboard machine"}, code=403)
             try:
+                if self.path == "/api/demo/start":
+                    body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0) or b"{}")
+                    return self.send(demo.start(body.get("title")))
+                if self.path == "/api/demo/stop":
+                    return self.send(demo.stop())
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0) or b"{}")
                 self.send({"ok": True, "review": store.review(body["session"], body["sid"], body.get("status"))})
             except (KeyError, ValueError, FileNotFoundError) as e:
@@ -227,14 +333,17 @@ def main():
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--demo-video", default="", help="recording for the 'Play 3-minute demo' button")
     a = ap.parse_args()
     root = Path(a.root)
     if not root.is_dir():
         sys.exit(f"no sessions folder at {root}")
     store = Store(root)
+    video = Path(a.demo_video) if a.demo_video else (store.repo.parents[1] / DEMO["video"] if store.repo else Path(DEMO["video"]))
+    demo = Demo(store, video)
     for port in range(a.port, a.port + 20):                         # next free port if 8765 is taken
         try:
-            srv = ThreadingHTTPServer((a.host, port), make_handler(store))
+            srv = ThreadingHTTPServer((a.host, port), make_handler(store, demo))
             break
         except OSError:
             continue

@@ -84,6 +84,47 @@ class FileFrames:
         return None
 
 
+class ReplayFrames:
+    """A recording played like a live camera: a thread decodes at the video's own speed and keeps only the newest
+    frame, so a slow pipeline skips frames exactly as it would on the classroom stream (rehearsals, demos).
+    timestamp = seconds since the replay started."""
+
+    def __init__(self, path, start, duration):
+        self.cap = cv2.VideoCapture(str(path))
+        if not self.cap.isOpened():
+            raise SystemExit(f"cannot open {path}")
+        self.fps = self.cap.get(cv2.CAP_PROP_FPS) or 25.0
+        self.cap.set(cv2.CAP_PROP_POS_FRAMES, int(round(start * self.fps)))
+        self.n_end = int(duration * self.fps) if duration else None
+        self.frame, self.n, self.done, self.stop, self.drops = None, 0, False, False, 0
+        self.cond = threading.Condition()
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        t0 = time.perf_counter()
+        while not self.stop and (self.n_end is None or self.n < self.n_end):
+            ok, frame = self.cap.read()
+            if not ok:
+                break
+            with self.cond:
+                self.frame, self.n = frame, self.n + 1
+                self.cond.notify()
+            lag = t0 + self.n / self.fps - time.perf_counter()     # hold the video's own pace
+            if lag > 0:
+                time.sleep(lag)
+        with self.cond:
+            self.done = True
+            self.cond.notify()
+
+    def read(self, last=[0]):
+        with self.cond:
+            self.cond.wait_for(lambda: self.n != last[0] or self.done, timeout=30)
+            if self.n == last[0]:
+                return None
+            last[0] = self.n
+            return self.n / self.fps, self.frame
+
+
 class LiveFrames:
     """Network camera: a thread keeps only the newest frame (a slow loop skips frames instead of falling behind)
     and reconnects every 2 s if the stream drops. No frame for 30 s -> read() returns None and the run ends."""
@@ -167,6 +208,10 @@ def main():
     ap.add_argument("--room", default="")
     ap.add_argument("--date", default="", help="session date YYYY-MM-DD (default today; give it for recordings)")
     ap.add_argument("--clock", default="", help="wall-clock start HH:MM (default now; give it for recordings)")
+    ap.add_argument("--realtime", action="store_true", help="video file: play it at its own speed like a live camera")
+    ap.add_argument("--preview", default="", help="keep writing the annotated frame to this JPEG (dashboard live view)")
+    ap.add_argument("--save-every", type=float, default=30.0, help="seconds between attendance/evidence writes")
+    ap.add_argument("--demo", action="store_true", help="mark the session as a demo (kept out of the course register)")
     a = ap.parse_args()
     if not a.source:
         ap.error("give --source or set ROLLCALL_STREAM")
@@ -176,11 +221,20 @@ def main():
     now = time.localtime()
     (out / "evidence").mkdir(exist_ok=True)
     from sg6_report import enrollment_faces                  # each session folder carries its own enrollment photos
-    for sid, jpg in enrollment_faces(a.gallery).items():
-        (out / "evidence" / f"enroll_{sid}.jpg").write_bytes(jpg)
+    cache, npz = Path(a.gallery) / "_enroll_faces", Path(a.gallery) / "sface_gallery.npz"   # local, git-ignored
+    if not cache.is_dir() or cache.stat().st_mtime < npz.stat().st_mtime:   # rebuilt when the gallery changes
+        cache.mkdir(exist_ok=True)
+        for sid, jpg in enrollment_faces(a.gallery).items():
+            (cache / f"enroll_{sid}.jpg").write_bytes(jpg)
+        os.utime(cache)
+    for f in cache.glob("enroll_*.jpg"):
+        (out / "evidence" / f.name).write_bytes(f.read_bytes())
     (out / "session.json").write_text(json.dumps({"title": a.title, "room": a.room,
                                                   "date": a.date or time.strftime("%Y-%m-%d", now),
-                                                  "clock": a.clock or time.strftime("%H:%M", now)}))
+                                                  "clock": a.clock or time.strftime("%H:%M", now),
+                                                  **({"demo": True} if a.demo else {})}))
+    stop_file = out / "STOP"                                 # the dashboard's Stop button creates it
+    stop_file.unlink(missing_ok=True)
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     keep = None
     lookup = Path(a.staff) / "student_lookup.private.json" if a.staff else None
@@ -199,7 +253,8 @@ def main():
         if lookup and lookup.exists():
             names.update({prefix + k: v.get("source_label", k) for k, v in json.loads(lookup.read_text()).items()})
     live = not Path(str(a.source)).is_file()
-    frames = LiveFrames(a.source) if live else FileFrames(a.source, a.every, a.start, a.duration)
+    frames = (LiveFrames(a.source) if live else ReplayFrames(a.source, a.start, a.duration) if a.realtime
+              else FileFrames(a.source, a.every, a.start, a.duration))
     print(f"RollCall industry: {len(sg3.students)} students, {len(sg3.ids) - len(sg3.students)} staff, {'live' if live else 'file'} input, device {dev}", flush=True)
 
     sync = torch.cuda.synchronize if dev.type == "cuda" else (lambda: None)
@@ -247,15 +302,24 @@ def main():
             peak = max(peak, proc.memory_info().rss)
             fps = n / (time.perf_counter() - wall0)
             present = sum(d["status"] == "Present" for d in att.d.values())
-            if t - last_save >= 30:
+            if t - last_save >= a.save_every:
                 write_attendance(out, att.d, names, t, att.d)
                 save_evidence(out, evidence, seen_bins, t0, t, live=True, names=names)
                 last_save = t
                 print(f"t={t:7.1f}s  {fps:5.1f} FPS  present {present}/{len(att.d)}", flush=True)
-            if a.show:
-                cv2.imshow("RollCall.ai", draw(frame, visible, names, present, len(att.d), t, fps))
-                if cv2.waitKey(1) & 0xFF == ord("q"):
-                    break
+            if a.show or a.preview:
+                vis = draw(frame, visible, names, present, len(att.d), t, fps)
+                if a.preview:                                     # write then rename: the reader never sees half a JPEG
+                    small = cv2.resize(vis, (1280, round(vis.shape[0] * 1280 / vis.shape[1])), interpolation=cv2.INTER_AREA)
+                    tmp = Path(a.preview).with_suffix(".tmp")
+                    tmp.write_bytes(cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 80])[1].tobytes())
+                    os.replace(tmp, a.preview)
+                if a.show:
+                    cv2.imshow("RollCall.ai", vis)
+                    if cv2.waitKey(1) & 0xFF == ord("q"):
+                        break
+            if stop_file.exists():
+                break
     except KeyboardInterrupt:
         pass
     finally:
