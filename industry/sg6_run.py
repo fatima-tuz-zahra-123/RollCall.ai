@@ -125,6 +125,57 @@ class ReplayFrames:
             return self.n / self.fps, self.frame
 
 
+class CsiFrames:
+    """Jetson CSI ribbon camera (e.g. IMX219). It outputs raw Bayer, which OpenCV cannot read, and this OpenCV has no
+    GStreamer, so NVIDIA's camera pipeline (nvarguscamerasrc: debayer + ISP on the Jetson) runs as its own process
+    and writes BGR frames to a pipe; a thread keeps only the newest frame, like LiveFrames."""
+
+    def __init__(self, sensor=0, w=1280, h=720, fps=30):
+        import subprocess
+        self.w, self.h, self.size = w, h, w * h * 3
+        caps = f"video/x-raw(memory:NVMM),width={w},height={h},framerate={fps}/1"
+        self.proc = subprocess.Popen(["gst-launch-1.0", "-q", "nvarguscamerasrc", f"sensor-id={sensor}", "!", caps, "!",
+                                      "nvvidconv", "!", "video/x-raw,format=BGRx", "!", "videoconvert", "!",
+                                      "video/x-raw,format=BGR", "!", "fdsink", "fd=1"],
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+        self.frame, self.n, self.drops, self.t0, self.stop = None, 0, 0, time.time(), False
+        self.cond = threading.Condition()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _run(self):
+        buf = bytearray(self.size)
+        view = memoryview(buf)
+        while not self.stop:
+            got = 0
+            while got < self.size:
+                k = self.proc.stdout.readinto(view[got:])
+                if not k:
+                    self.stop = True
+                    break
+                got += k
+            if got < self.size:
+                break
+            frame = np.frombuffer(bytes(buf), np.uint8).reshape(self.h, self.w, 3)
+            with self.cond:
+                self.frame, self.n = frame, self.n + 1
+                self.cond.notify()
+        with self.cond:
+            self.cond.notify()
+
+    def read(self, last=[0]):
+        with self.cond:
+            self.cond.wait_for(lambda: self.n != last[0] or self.stop, timeout=30)
+            if self.n == last[0]:
+                return None
+            last[0] = self.n
+            return time.time() - self.t0, self.frame
+
+    def close(self):
+        self.stop = True
+        self.proc.terminate()
+
+
 class LiveFrames:
     """Network camera: a thread keeps only the newest frame (a slow loop skips frames instead of falling behind)
     and reconnects every 2 s if the stream drops. No frame for 30 s -> read() returns None and the run ends."""
@@ -205,7 +256,8 @@ def draw(frame, tracks, names, present, enrolled, t, fps):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--source", default=os.environ.get("ROLLCALL_STREAM"))
+    ap.add_argument("--source", default=os.environ.get("ROLLCALL_STREAM"),
+                    help="video file, stream URL, webcam index (0), or csi / csi1 for a Jetson ribbon camera")
     ap.add_argument("--start", type=float, default=0.0)
     ap.add_argument("--duration", type=float)
     ap.add_argument("--every", type=int, default=5, help="video file: every Nth frame (25 fps / 5 = 5 fps)")
@@ -276,7 +328,7 @@ def main():
         if lookup and lookup.exists():
             names.update({prefix + k: v.get("source_label", k) for k, v in json.loads(lookup.read_text()).items()})
     live = not Path(str(a.source)).is_file()
-    frames = (LiveFrames(a.source) if live else ReplayFrames(a.source, a.start, a.duration) if a.realtime
+    frames = (CsiFrames(int(a.source[4:] or 0)) if str(a.source).startswith("csi") else LiveFrames(a.source) if live else ReplayFrames(a.source, a.start, a.duration) if a.realtime
               else FileFrames(a.source, a.every, a.start, a.duration))
     print(f"RollCall industry: {len(sg3.students)} students, {len(sg3.ids) - len(sg3.students)} staff, {'live' if live else 'file'} input, device {dev}", flush=True)
 
@@ -350,6 +402,8 @@ def main():
         pass
     finally:
         frames.stop = True
+        if hasattr(frames, "close"):
+            frames.close()
         final = att.final()
         write_attendance(out, final, names, t, final)
         save_evidence(out, evidence, seen_bins, t0, t, live=False, names=names)
@@ -369,3 +423,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+    sys.stdout.flush()
+    os._exit(0)          # outputs are written; skip interpreter teardown (camera threads aborted it on the Jetson)
