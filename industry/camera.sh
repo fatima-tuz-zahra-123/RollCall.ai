@@ -9,12 +9,16 @@
 # Green = enrolled student, blue = staff, grey = not enrolled (never named, never saved), yellow = still checking.
 # Needs the class gallery (module_sg3/gallery_class_v3) copied from the laptop: industry/deploy_jetson.sh does it.
 set -e
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.."                    # works from any folder: bash ~/RollCall.ai/industry/camera.sh
 source ~/venvs/rollcall/bin/activate
+if pkill -INT -f "[i]ndustry/sg6_run.py"; then   # the CSI camera takes one program at a time: close an older run
+  echo "closing the previous RollCall camera run..."; sleep 3
+fi
 if [ -z "$DISPLAY" ]; then                 # started over SSH: use the desktop on the Jetson's monitor
   export DISPLAY=":$(ls /tmp/.X11-unix 2>/dev/null | sed 's/^X//' | sort -n | tail -1)"
-  XA=$(ls /run/user/$(id -u)/.mutter-Xwaylandauth.* 2>/dev/null | head -1)
-  [ -n "$XA" ] && export XAUTHORITY="$XA"
+  for XA in /run/user/$(id -u)/.mutter-Xwaylandauth.* /run/user/$(id -u)/gdm/Xauthority; do
+    if [ -f "$XA" ]; then export XAUTHORITY="$XA"; break; fi
+  done
 fi
 GALLERY="${GALLERY:-module_sg3/gallery_class_v3}"
 SRC="${1:-auto}"
