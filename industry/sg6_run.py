@@ -392,10 +392,12 @@ def main():
                     tmp.write_bytes(cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 80])[1].tobytes())
                     os.replace(tmp, a.preview)
                 if a.show:
-                    if a.fullscreen and n == 1:
+                    if n == 1:
                         cv2.namedWindow("RollCall.ai", cv2.WINDOW_NORMAL)
-                        cv2.setWindowProperty("RollCall.ai", cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
+                        cv2.resizeWindow("RollCall.ai", 1280, round(1280 * vis.shape[0] / vis.shape[1]))
                     cv2.imshow("RollCall.ai", vis)
+                    if a.fullscreen and n == 2:                      # after the window exists, or some desktops ignore it
+                        cv2.setWindowProperty("RollCall.ai", cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
                     if cv2.waitKey(1) & 0xFF == ord("q"):
                         break
             if stop_file.exists():

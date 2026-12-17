@@ -24,4 +24,4 @@ fi
 [ -f "$GALLERY/sface_gallery.npz" ] || { echo "no gallery at $GALLERY: run industry/deploy_jetson.sh on the laptop"; exit 1; }
 exec python industry/sg6_run.py --source "$SRC" --show --fullscreen --imgsz 640 \
      --gallery "$GALLERY" --staff-names "${STAFF:-Tauseef}" \
-     --title "Live camera" --out "runs/camera/$(date +%Y%m%d_%H%M%S)"
+     --title "Live camera" --preview runs/camera/latest.jpg --out "runs/camera/$(date +%Y%m%d_%H%M%S)"
