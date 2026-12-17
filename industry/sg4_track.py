@@ -29,7 +29,10 @@ P = dict(
     RECOG_UNLOCKED=1, RECOG_LOCKED=10,   # recognition interval in processed frames
     ID_THR=0.363, ID_MARGIN=0.05,        # SG-3's SFace threshold; top1 - top2 margin
     LOCK_MIN_OBS=3, UNLOCK_OBS=4,
-    NOT_ENROLLED_OBS=5,                  # usable SG-3 results with no lock -> show as "not enrolled"
+    NOT_ENROLLED_OBS=5,
+    FRAME_MARGIN=0.0,
+    NO_RELOCK=False,                     # a track that lost a name conflict stays unnamed (no falling back to a look-alike)
+    CLAIM_MARGIN=0.0,                    # two faces claim one student: the winner must lead by this much, else neither keeps it                    # per-frame clear-winner check (best - runner-up score in SG-3); 0 = off                  # usable SG-3 results with no lock -> show as "not enrolled"
 )
 
 
@@ -105,6 +108,7 @@ class Track:
         self.last_recog = -10 ** 9
         self.votes = defaultdict(float)   # SG-3 best_match -> summed score
         self.agree = defaultdict(int)     # SG-3 best_match -> times it was the best match
+        self.margin = defaultdict(float)  # SG-3 best_match -> summed (best - runner-up) score
         self.n_obs, self.contra, self.banned = 0, 0, set()
         self.sid, self.score, self.locked = UNKNOWN, 0.0, False
 
@@ -121,21 +125,27 @@ class Track:
         """Identity confidence for SG-5 (0-1): share of SG-3 calls on this track that named the locked student."""
         return self.agree[self.sid] / self.n_obs if self.locked and self.n_obs else 0.0
 
-    def add_obs(self, best_match, score, f, p=P):
-        """One SG-3 result for this track. best_match None = SG-2 rejected the face (no evidence)."""
+    def add_obs(self, best_match, score, f, p=P, second=None):
+        """One SG-3 result for this track. best_match None = SG-2 rejected the face (no evidence).
+        second = SG-3's runner-up score for this face. A face that is not enrolled usually lands on its closest
+        look-alike, so its best and runner-up are close; a lock needs the name to be a clear winner on average."""
         self.last_recog = f
         if best_match is None or score is None:
             return
         self.n_obs += 1
         self.votes[best_match] += score
         self.agree[best_match] += 1
+        if second is not None:
+            self.margin[best_match] += score - second
         mean = {k: v / self.n_obs for k, v in self.votes.items() if k not in self.banned}
         ranked = sorted(mean.items(), key=lambda kv: -kv[1]) or [(UNKNOWN, 0.0)]
         top_id, top = ranked[0]
         second = ranked[1][1] if len(ranked) > 1 else -1.0
         if not self.locked:
             self.score = top
-            if self.n_obs >= p["LOCK_MIN_OBS"] and top >= p["ID_THR"] and top - second >= p["ID_MARGIN"]:
+            clear = self.margin[top_id] / max(1, self.agree[top_id]) >= p["FRAME_MARGIN"]
+            fresh = not (p["NO_RELOCK"] and self.banned)
+            if self.n_obs >= p["LOCK_MIN_OBS"] and top >= p["ID_THR"] and top - second >= p["ID_MARGIN"] and clear and fresh:
                 self.sid, self.locked = top_id, True
         else:
             self.score = mean.get(self.sid, 0.0)
@@ -143,7 +153,7 @@ class Track:
             self.contra = self.contra + 1 if contra else 0
             if self.contra >= p["UNLOCK_OBS"]:   # the tracker probably swapped faces: restart evidence
                 self.sid, self.locked, self.contra = UNKNOWN, False, 0
-                self.votes, self.agree = defaultdict(float), defaultdict(int)
+                self.votes, self.agree, self.margin = defaultdict(float), defaultdict(int), defaultdict(float)
                 self.votes[best_match], self.agree[best_match], self.n_obs = score, 1, 1
 
 
@@ -207,6 +217,8 @@ class FaceTracker:
                 by_sid[t.sid].append(t)
         for sid, ts in by_sid.items():
             ts.sort(key=lambda t: (t.score, t.n_obs), reverse=True)
+            if len(ts) > 1 and ts[0].score - ts[1].score < self.p["CLAIM_MARGIN"]:
+                ts = [None] + ts                   # too close to call: nobody keeps the name
             for t in ts[1:]:
                 t.banned.add(sid)
                 t.sid, t.locked, t.contra = UNKNOWN, False, 0

@@ -208,6 +208,15 @@ def main():
     ap.add_argument("--room", default="")
     ap.add_argument("--date", default="", help="session date YYYY-MM-DD (default today; give it for recordings)")
     ap.add_argument("--clock", default="", help="wall-clock start HH:MM (default now; give it for recordings)")
+    # Open-set settings (people in the room who are not enrolled must stay unnamed). Chosen on 17 Dec from the CR #29
+    # demo clip: wrong names (a non-enrolled face landing on its closest enrolled look-alike) scored ~0.30-0.41 with a
+    # 0.02-0.06 lead over the runner-up; clear matches scored 0.43-0.57 with a 0.07-0.19 lead.
+    ap.add_argument("--id-thr", type=float, default=0.40, help="SG-4: mean score a name needs before it locks")
+    ap.add_argument("--frame-margin", type=float, default=0.08,
+                    help="SG-4: mean (best - runner-up) score a name needs before it locks; rejects look-alike strangers")
+    ap.add_argument("--claim-margin", type=float, default=0.03,
+                    help="SG-4: two faces claim one student; the winner must lead by this much, else neither keeps it")
+    ap.add_argument("--allow-relock", action="store_true", help="SG-4: a face that lost a name conflict may take another name")
     ap.add_argument("--realtime", action="store_true", help="video file: play it at its own speed like a live camera")
     ap.add_argument("--preview", default="", help="keep writing the annotated frame to this JPEG (dashboard live view)")
     ap.add_argument("--save-every", type=float, default=30.0, help="seconds between attendance/evidence writes")
@@ -246,7 +255,8 @@ def main():
         if missing:
             ap.error(f"--staff-names not found in the staff gallery: {missing}")
     sg1, sg2, sg3 = FaceDetector(device=dev), FaceAligner(device=dev), Recogniser(a.gallery, a.staff or None, keep, device=dev)
-    tracker, att = FaceTracker(), Attendance(sg3.students)
+    tracker, att = FaceTracker({"ID_THR": a.id_thr, "FRAME_MARGIN": a.frame_margin,
+                                 "CLAIM_MARGIN": a.claim_margin, "NO_RELOCK": not a.allow_relock}), Attendance(sg3.students)
     names = {}
     for folder, prefix in ((a.gallery, ""), (a.staff, "staff:")):
         lookup = Path(folder) / "student_lookup.private.json" if folder else None
@@ -280,13 +290,13 @@ def main():
             matches = iter(sg3(aligned))
             for tr, r in zip(due, res):
                 if r["accept"]:
-                    best, score = next(matches)
-                    tr.add_obs(best, score, tracker.f)
+                    best, score, second = next(matches)
+                    tr.add_obs(best, score, tracker.f, tracker.p, second)
                     tr.quality = r["quality"]
                     if tr.locked and best == tr.sid and score > evidence.get(best, (-1.0,))[0]:
                         evidence[best] = (score, t, face_crop(frame, tr.box))   # evidence for the report
                 else:
-                    tr.add_obs(None, None, tracker.f)
+                    tr.add_obs(None, None, tracker.f, tracker.p)
             tracker.resolve_conflicts()
             c.append(time.perf_counter())
             att.update(t, [(tr.sid, tr.confidence()) for tr in visible if tr.locked])
@@ -329,7 +339,8 @@ def main():
         save_evidence(out, evidence, seen_bins, t0, t, live=False, names=names)
         wall = time.perf_counter() - wall0
         stat = lambda v: {"mean": round(float(np.mean(v[1:] or v)), 2), "p95": round(float(np.percentile(v[1:] or v, 95)), 2)} if v else None
-        summary = {"source": "live" if live else Path(a.source).name, "frames": n, "every": a.every, "device": str(dev),
+        summary = {"source": "live" if live else Path(a.source).name, "frames": n, "every": a.every, "device": str(dev), "id_thr": a.id_thr, "frame_margin": a.frame_margin,
+                   "claim_margin": a.claim_margin, "no_relock": not a.allow_relock,
                    "fps_end_to_end": round(n / wall, 2) if wall else None, "ms_per_frame": {k: stat(v) for k, v in ms.items()},
                    "detections": tracker.stats["detections"], "tracks_confirmed": tracker.stats["confirmed_tracks"],
                    "stream_drops": frames.drops, "peak_rss_mb": round(peak / 2 ** 20),

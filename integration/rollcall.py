@@ -174,6 +174,14 @@ def main():
     ap.add_argument("--gallery", default=str(REPO / "module_sg3" / "gallery_class"),
                     help="SG-3 gallery folder (sface_gallery.npz + private name lookup)")
     ap.add_argument("--sg2-config", default=str(REPO / "module_sg2" / "config" / "cctv_v3.json"))
+    ap.add_argument("--id-thr", type=float, default=0.363, help="SG-4: mean score a name needs before it locks")
+    ap.add_argument("--frame-margin", type=float, default=0.0,
+                    help="SG-4: mean (best - runner-up) SG-3 score a name needs before it locks; rejects look-alike strangers")
+    ap.add_argument("--claim-margin", type=float, default=0.0, help="SG-4: name conflict needs this lead, else nobody keeps it")
+    ap.add_argument("--no-relock", action="store_true", help="SG-4: a face that lost a name conflict stays unnamed")
+    ap.add_argument("--dump-sg3", action="store_true",
+                    help="recognise every confirmed track on every frame and log each SG-3 result to sg3_calls.jsonl, "
+                         "so integration/replay_identity.py can try other lock settings without re-running the video")
     ap.add_argument("--algo", choices=("A", "B"), default="A", help="SG-5: A = N-of-M (their pick), B = evidence")
     ap.add_argument("--sg5-hz", type=float, default=2.0,
                     help="observations per second given to SG-5 (its settings were tuned at 2; needs pipeline FPS >= this)")
@@ -202,7 +210,15 @@ def main():
         ap.error("--sg3-device gpu needs torch with CUDA and onnx2torch")
     print("SG-3 SFace on", "GPU (FP16 batch)" if sface_gpu else "CPU (OpenCV)")
     roster, names = sorted(rec.gallery), load_names(a.gallery)
-    tracker = FaceTracker()
+    tracker = FaceTracker({"ID_THR": a.id_thr, "FRAME_MARGIN": a.frame_margin, "CLAIM_MARGIN": a.claim_margin,
+                           "NO_RELOCK": a.no_relock, **({"RECOG_LOCKED": 1} if a.dump_sg3 else {})})
+    dump = open(out / "sg3_calls.jsonl", "w") if a.dump_sg3 else None
+    gal = [(sid, e) for sid, e in rec.gallery.items()]
+
+    def top2(q):                                          # SG-3: best student, its score, runner-up score
+        sc = np.array([float(np.max(e @ q)) for _, e in gal])
+        o = np.argsort(sc)[::-1]
+        return gal[o[0]][0], float(sc[o[0]]), float(sc[o[1]]) if len(o) > 1 else -1.0
     decider = NofM(roster, T=0.8, N=20, window=60.0) if a.algo == "A" else \
         EvidenceAccum(roster, T_min=0.7, tau=20.0, on_thr=12.0, off_thr=6.0)   # SG-5's best settings
     live = not Path(str(a.source)).is_file()
@@ -233,16 +249,18 @@ def main():
             ok = [(tr, r) for tr, r in zip(due, res["results"]) if r["accept"]]
             for tr, r in zip(due, res["results"]):
                 if not r["accept"]:
-                    tr.add_obs(None, None, tracker.f)                                # SG-2 reject: no evidence
-            if sface_gpu:                                                            # SG-3: one GPU batch per frame,
-                embs = sface_gpu.embed([r["face"] for _, r in ok])                   # SG-3's own matching + threshold
-                matches = [rec.match_embedding(q) for q in embs]
+                    tr.add_obs(None, None, tracker.f, tracker.p)                     # SG-2 reject: no evidence
+            if sface_gpu:                                                            # SG-3: one GPU batch per frame
+                embs = sface_gpu.embed([r["face"] for _, r in ok])
             else:
-                matches = [(e["best_match"], e["score"]) for e in (
-                    sg3.recognize_face({"frame_id": fid, "face_id": tr.tid, "aligned_face": r["face"], "quality_pass": True})
-                    for tr, r in ok)]
-            for (tr, r), (best, score) in zip(ok, matches):
-                tr.add_obs(best, score, tracker.f)                                   # SG-4 identity evidence
+                embs = [rec.embed(r["face"]) for _, r in ok]
+            matches = [top2(q) for q in embs]
+            if dump:
+                dump.write(json.dumps({"f": tracker.f, "t": round(t, 3),
+                                       "rej": [tr.tid for tr, r in zip(due, res["results"]) if not r["accept"]],
+                                       "ok": [[tr.tid, b, round(sc, 4), round(s2, 4)] for (tr, _), (b, sc, s2) in zip(ok, matches)]}) + "\n")
+            for (tr, r), (best, score, second) in zip(ok, matches):
+                tr.add_obs(best, score, tracker.f, tracker.p, second)                # SG-4 identity evidence
                 tr.quality = r["quality"]
             sg3_calls += len(ok)
             tracker.resolve_conflicts()
@@ -287,6 +305,8 @@ def main():
         print("stopped by user")
     finally:
         log.close()
+        if dump:
+            dump.close()
         if writer is not None:
             writer.release()
         if live:
@@ -298,7 +318,7 @@ def main():
         summary = {
             "source": "live stream" if live and "://" in str(a.source) else str(a.source),
             "start_s": a.start, "session_s": round(t - (t_start or 0), 1), "processed_frames": n,
-            "every": a.every, "sg1_weights": Path(a.weights).name, "sg3_device": "gpu" if sface_gpu else "cpu", "imgsz": a.imgsz, "sg5_algo": a.algo,
+            "every": a.every, "id_thr": a.id_thr, "frame_margin": a.frame_margin, "sg1_weights": Path(a.weights).name, "sg3_device": "gpu" if sface_gpu else "cpu", "imgsz": a.imgsz, "sg5_algo": a.algo,
             "fps_end_to_end": round(n / wall, 2) if wall else None,
             "ms_per_frame": {k: stat(v) for k, v in ms.items()},
             "sg2_calls": sg2_calls, "sg3_calls": sg3_calls, "detections": tracker.stats["detections"],

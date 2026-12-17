@@ -55,14 +55,15 @@ class Recogniser:
 
     @torch.no_grad()
     def __call__(self, aligned):
-        """-> list of (student_id, score) per aligned face."""
+        """-> list of (student_id, score, runner-up score) per aligned face."""
         if not len(aligned):
             return []
         sims = self.embed(aligned) @ self.templates.T                                  # [A,T]
         per_student = torch.full((len(aligned), len(self.ids)), -1.0, device=self.dev)
         per_student.scatter_reduce_(1, self.owner.expand(len(aligned), -1), sims, reduce="amax")
-        score, best = per_student.max(1)
-        return [(self.ids[i], float(s)) for i, s in zip(best.tolist(), score.clamp(-1, 1).tolist())]
+        top = per_student.topk(min(2, per_student.shape[1]), dim=1)
+        sc, ix = top.values.clamp(-1, 1).tolist(), top.indices.tolist()
+        return [(self.ids[i[0]], s[0], s[1] if len(s) > 1 else -1.0) for i, s in zip(ix, sc)]
 
 
 if __name__ == "__main__":
@@ -79,6 +80,7 @@ if __name__ == "__main__":
     x = torch.from_numpy(np.stack(faces)).permute(0, 3, 1, 2).float().to(ours.dev)
     got = ours(x)
     want = [ref.match(f) for f in faces]
+    got = [(g[0], g[1]) for g in got]
     for (a, s1), (b, s2) in zip(got, want):
         assert a == b and abs(s1 - s2) < 0.01, (a, s1, b, s2)
     assert ours(x[:0]) == []
