@@ -140,6 +140,10 @@ class LiveFrames:
         while not self.stop:
             if cap is None:
                 cap = cv2.VideoCapture(self.source)
+                if isinstance(self.source, int):                      # USB webcam: ask for 720p MJPG (default is 480p)
+                    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+                    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+                    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
                 if not cap.isOpened():
                     cap = None
                     time.sleep(2)
@@ -177,7 +181,10 @@ def write_attendance(out, att, names, t, roster):
 
 
 def draw(frame, tracks, names, present, enrolled, t, fps):
-    th = max(1, round(max(frame.shape[:2]) / 900))
+    """Box per face with a filled name tag on top: green = enrolled student, blue = staff, grey = not enrolled,
+    yellow = still checking. Sizes scale with the frame, so a 720p webcam and the 1440p classroom camera both read."""
+    fs = max(0.55, max(frame.shape[:2]) / 1900)                     # font scale
+    th = max(1, round(fs * 2))
     for tr in tracks:
         x1, y1, x2, y2 = map(int, tr.box)
         staff = tr.locked and tr.sid.startswith("staff:")
@@ -185,10 +192,14 @@ def draw(frame, tracks, names, present, enrolled, t, fps):
                       (GREEN, names.get(tr.sid, tr.sid)) if tr.locked else
                       (GREY, "not enrolled") if tr.not_enrolled else (YELLOW, "checking"))
         cv2.rectangle(frame, (x1, y1), (x2, y2), col, th)
-        cv2.putText(frame, label, (x1, max(12, y1 - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.4 * th, col, th, cv2.LINE_AA)
-    cv2.rectangle(frame, (0, 0), (frame.shape[1], 34 * th), (20, 20, 20), -1)
-    cv2.putText(frame, f"present {present}/{enrolled}   {fps:4.1f} FPS   t={t:6.0f}s", (10, 24 * th),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.7 * th, (255, 255, 255), th, cv2.LINE_AA)
+        (w, h), base = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, fs, th)
+        top = max(0, y1 - h - base - 6)
+        cv2.rectangle(frame, (x1, top), (x1 + w + 8, top + h + base + 6), col, -1)
+        cv2.putText(frame, label, (x1 + 4, top + h + 3), cv2.FONT_HERSHEY_SIMPLEX, fs, (20, 20, 20), th, cv2.LINE_AA)
+    bar = int(40 * fs / 0.7)
+    cv2.rectangle(frame, (0, 0), (frame.shape[1], bar), (20, 20, 20), -1)
+    cv2.putText(frame, f"RollCall.ai   present {present}/{enrolled}   {fps:4.1f} FPS", (10, int(bar * 0.7)),
+                cv2.FONT_HERSHEY_SIMPLEX, fs, (255, 255, 255), th, cv2.LINE_AA)
     return frame
 
 
@@ -217,6 +228,8 @@ def main():
     ap.add_argument("--claim-margin", type=float, default=0.03,
                     help="SG-4: two faces claim one student; the winner must lead by this much, else neither keeps it")
     ap.add_argument("--allow-relock", action="store_true", help="SG-4: a face that lost a name conflict may take another name")
+    ap.add_argument("--imgsz", type=int, default=1280, help="SG-1 input size: 1280 for the classroom camera, 640 for a webcam")
+    ap.add_argument("--fullscreen", action="store_true", help="with --show: full-screen window")
     ap.add_argument("--realtime", action="store_true", help="video file: play it at its own speed like a live camera")
     ap.add_argument("--preview", default="", help="keep writing the annotated frame to this JPEG (dashboard live view)")
     ap.add_argument("--save-every", type=float, default=30.0, help="seconds between attendance/evidence writes")
@@ -254,7 +267,7 @@ def main():
         missing = [w for w in wanted if not any(w in n.lower() for n in staff_ids.values())]
         if missing:
             ap.error(f"--staff-names not found in the staff gallery: {missing}")
-    sg1, sg2, sg3 = FaceDetector(device=dev), FaceAligner(device=dev), Recogniser(a.gallery, a.staff or None, keep, device=dev)
+    sg1, sg2, sg3 = FaceDetector(imgsz=a.imgsz, device=dev), FaceAligner(device=dev), Recogniser(a.gallery, a.staff or None, keep, device=dev)
     tracker, att = FaceTracker({"ID_THR": a.id_thr, "FRAME_MARGIN": a.frame_margin,
                                  "CLAIM_MARGIN": a.claim_margin, "NO_RELOCK": not a.allow_relock}), Attendance(sg3.students)
     names = {}
@@ -325,6 +338,9 @@ def main():
                     tmp.write_bytes(cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 80])[1].tobytes())
                     os.replace(tmp, a.preview)
                 if a.show:
+                    if a.fullscreen and n == 1:
+                        cv2.namedWindow("RollCall.ai", cv2.WINDOW_NORMAL)
+                        cv2.setWindowProperty("RollCall.ai", cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
                     cv2.imshow("RollCall.ai", vis)
                     if cv2.waitKey(1) & 0xFF == ord("q"):
                         break
