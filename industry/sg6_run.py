@@ -234,6 +234,8 @@ def write_attendance(out, att, names, t, roster):
 def draw(frame, tracks, names, present, enrolled, t, fps):
     """Box per face with a filled name tag on top: green = enrolled student, blue = staff, grey = not enrolled,
     yellow = still checking. Sizes scale with the frame, so a 720p webcam and the 1440p classroom camera both read."""
+    if not frame.flags.writeable:                                    # some camera paths hand out read-only buffers
+        frame = frame.copy()
     fs = max(0.55, max(frame.shape[:2]) / 1900)                     # font scale
     th = max(1, round(fs * 2))
     for tr in tracks:
